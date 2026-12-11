@@ -1,0 +1,34 @@
+# Muse cloud relay (Cloudflare Workers, Free plan).
+# Secrets (never put them here):  npx wrangler secret put WATCH_KEY
+#                                  npx wrangler secret put ADMIN_KEY
+#                    (optional)    npx wrangler secret put SDK_TOKEN
+name = "muse-cloud-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# The one Durable Object that owns the paired identity, the turns and the audio.
+# SQLite-backed Durable Objects are available on the Workers Free plan.
+[[durable_objects.bindings]]
+name = "MUSE_LINK"
+class_name = "MuseLink"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MuseLink"]
+
+# Workers AI (Whisper) for STT = "workers-ai". Free daily allocation.
+[ai]
+binding = "AI"
+
+[vars]
+STT = "workers-ai"            # workers-ai | http | voice
+STT_LANG = "ja"
+# STT_URL = "https://your-whisper-server.example/inference"   # for STT = "http"
+# STT_MODEL = "@cf/openai/whisper-large-v3-turbo"
+TURN_TIMEOUT_S = "60"
+LINK_IDLE_S = "120"
+KEEP_TURNS = "5"
+# SIDE_CHAT_ID = "watch"      # set to talk in a side chat instead of the main chat
+
+[observability]
+enabled = false

@@ -1,0 +1,30 @@
+{
+  "package": "com.museling.sheep",
+  "name": "Muse",
+  "icon": "/assets/icon.png",
+  "versionName": "0.1.0",
+  "versionCode": 1,
+  "features": [],
+  "router": {
+    "entry": "main",
+    "pages": {
+      "main": {
+        "component": "index"
+      }
+    }
+  },
+  "config": {
+    "designWidth": 368
+  },
+  "permissions": [
+    {
+      "name": "watch.permission.FOREGROUND_SERVICE"
+    },
+    {
+      "name": "watch.permission.RECORD"
+    },
+    {
+      "name": "watch.permission.SCHEDULE"
+    }
+  ]
+}

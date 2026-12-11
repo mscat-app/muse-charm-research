@@ -1,0 +1,88 @@
+"""Talks to the watch over its USB serial channel (only in "Charging mode").
+
+Only a fixed allow-list of harmless commands can be sent:
+  always    ping (the watch answers)
+  realUpan  + mass   expose the hidden system partition as a USB disk (/1:/)
+  saveMenu  write the current menu to /1:/custom/menu_list.cfg
+
+Anything else (flash writes, erases, OTA, partition changes...) is refused
+by this script on purpose.
+
+Usage:
+  python watch_at.py status            # which USB mode is the watch in?
+  python watch_at.py ping
+  python watch_at.py expose            # realUpan, then mass
+  python watch_at.py savemenu
+"""
+import glob
+import subprocess
+import sys
+import time
+
+import serial
+
+VID, PID_CHARGING, PID_MASS = 0x10D6, 0xB00A, 0xB00B
+SUFFIX = bytes([0x00, 0x64, 0x00, 0x61])
+ALLOWED = {"always", "realUpan", "mass", "saveMenu"}
+
+
+def usb_mode():
+    out = subprocess.run(["ioreg", "-p", "IOUSB", "-l", "-w0"], capture_output=True, text=True).stdout
+    pids = set()
+    block = []
+    for line in out.splitlines():
+        block.append(line)
+        if '"idProduct"' in line:
+            try:
+                pids.add(int(line.split("=")[1]))
+            except ValueError:
+                pass
+    if '"idVendor" = %d' % VID not in out:
+        return "none"
+    if PID_CHARGING in pids:
+        return "charging"
+    if PID_MASS in pids:
+        return "mass"
+    return "other"
+
+
+def find_port():
+    ports = sorted(set(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/cu.usbserial*")))
+    return ports[0] if ports else None
+
+
+def send(cmd, wait=1.5):
+    if cmd not in ALLOWED:
+        raise SystemExit(f"refused: '{cmd}' is not on the safe list")
+    port = find_port()
+    if not port:
+        raise SystemExit("no serial port: set the watch to Charging mode and reconnect")
+    with serial.Serial(port, 2000000, timeout=0.2) as s:
+        s.dtr = True; s.rts = True
+        s.reset_input_buffer()
+        s.write(f"AT+WRX={cmd}".encode("ascii") + SUFFIX)
+        s.flush()
+        end = time.time() + wait; got = b""
+        while time.time() < end:
+            got += s.read(256)
+    print(f"{cmd} -> {got!r}")
+    return got
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) > 1 else "status"
+    if what == "status":
+        print("mode:", usb_mode(), " port:", find_port())
+    elif what == "ping":
+        send("always")
+    elif what == "expose":
+        send("realUpan", 2.5)
+        send("mass", 3)
+    elif what == "savemenu":
+        send("saveMenu", 2.5)
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

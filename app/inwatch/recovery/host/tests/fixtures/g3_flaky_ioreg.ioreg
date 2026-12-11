@@ -1,0 +1,250 @@
+#--- x10
++-o Root  <class IORegistryEntry, id 0x100000100, retain 28>
+  +-o AppleT8112USBXHCI@00000000  <class AppleT8112USBXHCI, id 0x1000002a1, registered, matched, active, busy 0 (0 ms), retain 78>
+  | +-o USB2.1 Hub@00100000  <class IOUSBHostDevice, id 0x100000da8, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 1552
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "USB2.1 Hub"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1048576
+  | |     "idVendor" = 1507
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  | +-o Magic Keyboard@00110000  <class IOUSBHostDevice, id 0x100000db9, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 668
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "Magic Keyboard"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1114112
+  | |     "idVendor" = 1452
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  | +-o USB-CDC@00120000  <class IOUSBHostDevice, id 0x100000dca, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 45066
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "USB-CDC"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1179648
+  | |     "idVendor" = 4310
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  +-o AppleT8112USBXHCI@01000000  <class AppleT8112USBXHCI, id 0x1000002b4, registered, matched, active, busy 0 (0 ms), retain 40>
+#--- fail x5
+#--- x10
++-o Root  <class IORegistryEntry, id 0x100000100, retain 28>
+  +-o AppleT8112USBXHCI@00000000  <class AppleT8112USBXHCI, id 0x1000002a1, registered, matched, active, busy 0 (0 ms), retain 78>
+  | +-o USB2.1 Hub@00100000  <class IOUSBHostDevice, id 0x100000ddb, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 1552
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "USB2.1 Hub"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1048576
+  | |     "idVendor" = 1507
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  | +-o Magic Keyboard@00110000  <class IOUSBHostDevice, id 0x100000dec, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 668
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "Magic Keyboard"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1114112
+  | |     "idVendor" = 1452
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  +-o AppleT8112USBXHCI@01000000  <class AppleT8112USBXHCI, id 0x1000002b4, registered, matched, active, busy 0 (0 ms), retain 40>
+#--- x100
++-o Root  <class IORegistryEntry, id 0x100000100, retain 28>
+  +-o AppleT8112USBXHCI@00000000  <class AppleT8112USBXHCI, id 0x1000002a1, registered, matched, active, busy 0 (0 ms), retain 78>
+  | +-o USB2.1 Hub@00100000  <class IOUSBHostDevice, id 0x100000dfd, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 1552
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "USB2.1 Hub"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1048576
+  | |     "idVendor" = 1507
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  | +-o Magic Keyboard@00110000  <class IOUSBHostDevice, id 0x100000e0e, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 668
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "Magic Keyboard"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1114112
+  | |     "idVendor" = 1452
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  | +-o ADFU@00120000  <class IOUSBHostDevice, id 0x100000e1f, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 4310
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "ADFU"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1179648
+  | |     "idVendor" = 4310
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  +-o AppleT8112USBXHCI@01000000  <class AppleT8112USBXHCI, id 0x1000002b4, registered, matched, active, busy 0 (0 ms), retain 40>
+#--- fail x2
+#--- x10
++-o Root  <class IORegistryEntry, id 0x100000100, retain 28>
+  +-o AppleT8112USBXHCI@00000000  <class AppleT8112USBXHCI, id 0x1000002a1, registered, matched, active, busy 0 (0 ms), retain 78>
+  | +-o USB2.1 Hub@00100000  <class IOUSBHostDevice, id 0x100000e30, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 1552
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "USB2.1 Hub"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1048576
+  | |     "idVendor" = 1507
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  | +-o Magic Keyboard@00110000  <class IOUSBHostDevice, id 0x100000e41, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 668
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "Magic Keyboard"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1114112
+  | |     "idVendor" = 1452
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  | +-o ADFU@00120000  <class IOUSBHostDevice, id 0x100000e52, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 4310
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "ADFU"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1179648
+  | |     "idVendor" = 4310
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  +-o AppleT8112USBXHCI@01000000  <class AppleT8112USBXHCI, id 0x1000002b4, registered, matched, active, busy 0 (0 ms), retain 40>
+#--- x20
++-o Root  <class IORegistryEntry, id 0x100000100, retain 28>
+  +-o AppleT8112USBXHCI@00000000  <class AppleT8112USBXHCI, id 0x1000002a1, registered, matched, active, busy 0 (0 ms), retain 78>
+  | +-o USB2.1 Hub@00100000  <class IOUSBHostDevice, id 0x100000e63, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 1552
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "USB2.1 Hub"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1048576
+  | |     "idVendor" = 1507
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  | +-o Magic Keyboard@00110000  <class IOUSBHostDevice, id 0x100000e74, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 668
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "Magic Keyboard"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1114112
+  | |     "idVendor" = 1452
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  +-o AppleT8112USBXHCI@01000000  <class AppleT8112USBXHCI, id 0x1000002b4, registered, matched, active, busy 0 (0 ms), retain 40>
+#--- x1
++-o Root  <class IORegistryEntry, id 0x100000100, retain 28>
+  +-o AppleT8112USBXHCI@00000000  <class AppleT8112USBXHCI, id 0x1000002a1, registered, matched, active, busy 0 (0 ms), retain 78>
+  | +-o USB2.1 Hub@00100000  <class IOUSBHostDevice, id 0x100000e85, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 1552
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "USB2.1 Hub"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1048576
+  | |     "idVendor" = 1507
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  | +-o Magic Keyboard@00110000  <class IOUSBHostDevice, id 0x100000e96, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 668
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "Magic Keyboard"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1114112
+  | |     "idVendor" = 1452
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  | +-o USB-MSC@00120000  <class IOUSBHostDevice, id 0x100000ea7, registered, matched, active, busy 0 (0 ms), retain 30>
+  | |   {
+  | |     "sessionID" = 2049123456789
+  | |     "idProduct" = 45067
+  | |     "iManufacturer" = 1
+  | |     "bDeviceClass" = 239
+  | |     "IOCFPlugInTypes" = {"9dc7b780-9ec0-11d4-a54f-000a27052861"="IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle"}
+  | |     "USB Product Name" = "USB-MSC"
+  | |     "kUSBSerialNumberString" = "idProduct = 4310"
+  | |     "locationID" = 1179648
+  | |     "idVendor" = 4310
+  | |     "USB Address" = 3
+  | |   }
+  | |   
+  +-o AppleT8112USBXHCI@01000000  <class AppleT8112USBXHCI, id 0x1000002b4, registered, matched, active, busy 0 (0 ms), retain 40>

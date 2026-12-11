@@ -1,0 +1,329 @@
+// In-process fake Muse backend for loopback tests (Node and QuickJS): the same
+// behaviour as test/e2e/fake_muse.py (which uses the SDK's own Python code),
+// re-expressed in JS on the watch modules, plus mocks of the three watch
+// transports: @system.fetch, @system.websocketfactory and the gxws binding.
+// Plain ES module, no Node APIs, so tools/bundle.mjs can bundle it for QuickJS.
+
+import { NoiseXXResponder } from "../../src/noise.js";
+import { encodeServiceFrame, encodeServiceResponse, decodeServiceRequest, decodeServiceFrame } from "../../src/envelope.js";
+import { encodeNoiseFrames, NoiseFrameDecoder, randomChunkId } from "../../src/framing.js";
+import { encodeMessage, MessageDecoder } from "../../src/link.js";
+import { utf8Encode, utf8Decode, EMPTY, toU8 } from "../../src/bytes.js";
+
+export const VM_ID = "vm-test-1";
+export const REPLY_TEXT = "今日は晴れです。傘はいりません。";
+
+const later = (f, ms = 0) => setTimeout(f, ms);
+
+export class FakeMuse {
+  constructor(provider, { mp3 = new Uint8Array(0), scenario = "normal" } = {}) {
+    this.p = provider;
+    this.state = { access_token: "", refresh_token: "", node_id: "", vm_token: "", tts_mp3: mp3, scenario };
+    this.log = { fetch_vms: [], refresh: [], upgrades: [], gadget_me: [], handshakes: 0, register: [], chat: [], subscribe: [], tts: [], link_result: [], resets: 0, errors: [] };
+    this.tokenSeq = 0;
+  }
+
+  // ---- @system.fetch mock (non-2xx rejects with {code, message}, like Glyphix) ----
+  fetchModule() {
+    const self = this;
+    return {
+      fetch(opts) {
+        return new Promise((resolve, reject) => later(() => {
+          const r = self.http(opts);
+          if (r.code >= 200 && r.code < 300) resolve({ code: r.code, headers: { "Content-Type": "application/json" }, data: JSON.stringify(r.body) });
+          else reject({ code: r.code, message: "Error" + JSON.stringify(r.body) + "\u0000" });
+        }));
+      },
+    };
+  }
+
+  http({ url, method = "GET", header = {}, data }) {
+    const path = url.replace(/^[a-z]+:\/\/[^/]+/, "").split("?")[0];
+    const auth = header.Authorization || "";
+    const s = this.state;
+    if (path === "/fetch_vms" && method === "GET") {
+      const ok = auth === `Bearer ${s.access_token}`;
+      this.log.fetch_vms.push({ ok, api_version: header["X-API-Version"] });
+      if (!ok) return { code: 401, body: { error: "unauthorized" } };
+      return { code: 200, body: { vm_list: [
+        { vm_ws_url: "wss://ignored.example/v1/noise", vm_auth_token: s.vm_token, vm_name: "Test VM", vm_id: VM_ID, default: true },
+        { vm_url: "wss://other.example", vm_auth_token: "other", vm_name: "Other", vm_id: "vm-other" },
+      ] } };
+    }
+    if (path === "/device_token/refresh" && method === "POST") {
+      let req = {};
+      try { req = JSON.parse(data); } catch (e) { req = {}; }
+      const raw = s.refresh_token.split(":").pop();
+      const ok = auth === `Bearer hatch_refresh:${raw}` && req.device_id === s.node_id;
+      this.log.refresh.push({ ok, device_id: req.device_id, has_sdk_token: "sdk_token" in req, presented_access_token: !!s.access_token && auth.indexOf(s.access_token) >= 0 });
+      if (!ok) return { code: 401, body: { error: "bad refresh token" } };
+      this.tokenSeq++;
+      s.access_token = "acc-rot-" + this.tokenSeq;
+      s.refresh_token = "hatch_refresh:ref-rot-" + this.tokenSeq;
+      return { code: 200, body: { payload: { access_token: s.access_token, refresh_token: s.refresh_token } } };
+    }
+    return { code: 404, body: { error: "not found" } };
+  }
+
+  // ---- a server-side connection; toClient(bytes) delivers to the client adapter ----
+  accept(url, headers, toClient, closeClient) {
+    const q = url.split("?")[1] || "";
+    const vm = decodeURIComponent((q.match(/vm_id=([^&]*)/) || [])[1] || "");
+    const auth = headers.Authorization || headers.authorization || "";
+    const authOk = auth === `Bearer ${this.state.vm_token}`;
+    this.log.upgrades.push({ path: url.replace(/^[a-z]+:\/\/[^/]+/, "").split("?")[0], vm_id: vm, auth_ok: authOk, user_agent: headers["User-Agent"] || headers["user-agent"] || null });
+    if (!authOk) return { status: 401 };
+    if (vm !== VM_ID) return { status: 403 };
+    return { status: 101, conn: new VmConn(this, toClient, closeClient) };
+  }
+
+  // ---- mock @system.websocketfactory (as observed in glyphix-emu) ----
+  websocketFactory() {
+    const self = this;
+    return {
+      create({ url, header }) {
+        const ws = { onopen: null, onmessage: null, onclose: null, onerror: null };
+        let conn = null, closed = false;
+        later(() => {
+          const r = self.accept(url, header || {}, (bytes) => later(() => {
+            if (closed || !ws.onmessage) return;
+            const sab = new SharedArrayBuffer(bytes.length); new Uint8Array(sab).set(bytes);
+            ws.onmessage({ data: sab, isBinary: true });
+          }), () => later(() => { if (!closed) { closed = true; if (ws.onclose) ws.onclose({ code: 1000, reason: "" }); } }));
+          if (r.status !== 101) { if (ws.onerror) ws.onerror({ code: r.status, reason: "upgrade rejected" }); return; }
+          conn = r.conn;
+          if (ws.onopen) ws.onopen();
+        }, 1);
+        ws.send = ({ data }) => {
+          if (!(data instanceof ArrayBuffer)) return; // the emulator drops typed arrays silently
+          const copy = new Uint8Array(data).slice();
+          later(() => { if (conn && !closed) conn.onClient(copy); });
+        };
+        ws.close = ({ code = 1000, reason = "" } = {}) => {
+          later(() => { if (!closed) { closed = true; if (conn) conn.closed = true; if (ws.onclose) ws.onclose({ code, reason }); } });
+        };
+        return ws;
+      },
+    };
+  }
+
+  // ---- mock gxws binding (inwatch/fwpatch/src/gxws.c semantics) ----
+  // opts.sendOpen: push event 0 after a successful upgrade (inferred on the watch)
+  // opts.queueCap: native queue limit in events (64 on the watch)
+  gxwsModule({ sendOpen = true, queueCap = 64, queueBytes = 200 * 1024 } = {}) {
+    const self = this;
+    const socks = new Map();
+    let next = 0x2000;
+    const push = (s, ev) => {
+      const len = ev.data ? (typeof ev.data === "string" ? ev.data.length : ev.data.byteLength) : 0;
+      if (s.q.length >= queueCap || s.bytes + len > queueBytes) { s.dropped++; return; }
+      s.q.push(ev); s.bytes += len;
+    };
+    return {
+      version: "gxws-0.1",
+      calls: { open: 0, send: 0, close: 0, poll: 0, free: 0, headerLines: [] },
+      open(url, headerLines, maxMsg) {
+        this.calls.open++; this.calls.headerLines.push(headerLines);
+        const headers = {};
+        for (const line of String(headerLines).split("\r\n")) { const i = line.indexOf(":"); if (i > 0) headers[line.slice(0, i)] = line.slice(i + 1); }
+        const h = next += 8;
+        const s = { q: [], bytes: 0, dropped: 0, conn: null, closed: false, maxMsg };
+        socks.set(h, s);
+        const r = self.accept(url, headers, (bytes) => later(() => { if (!s.closed) push(s, { event: 1, code: 0, opcode: 2, data: bytes.slice().buffer }); }),
+          () => later(() => { if (!s.closed) { s.closed = true; push(s, { event: 2, code: 1000, opcode: 1, data: "" }); } }));
+        if (r.status !== 101) { push(s, { event: 3, code: 500, opcode: 1, data: `upgrade failed: HTTP ${r.status}` }); return h; }
+        s.conn = r.conn;
+        if (sendOpen) later(() => push(s, { event: 0, code: 0, opcode: 1, data: "" }), 2);
+        return h;
+      },
+      send(h, data, opcode) {
+        this.calls.send++;
+        const s = socks.get(h);
+        if (!s || s.closed || !s.conn) return -1;
+        if (!(data instanceof ArrayBuffer) || opcode !== 2) return -1;
+        const copy = new Uint8Array(data).slice();
+        later(() => s.conn.onClient(copy));
+        return 0;
+      },
+      close(h, code = 1000) {
+        this.calls.close++;
+        const s = socks.get(h);
+        if (!s) return -1;
+        if (!s.closed) { s.closed = true; if (s.conn) s.conn.closed = true; push(s, { event: 2, code: 1000, opcode: 1, data: "" }); }
+        return 0;
+      },
+      poll(h) {
+        this.calls.poll++;
+        const s = socks.get(h);
+        if (!s || !s.q.length) return undefined;
+        const ev = s.q.shift();
+        s.bytes -= ev.data ? (typeof ev.data === "string" ? ev.data.length : ev.data.byteLength) : 0;
+        return Object.assign({ dropped: s.dropped }, ev);
+      },
+      pending(h) { const s = socks.get(h); return s ? s.q.length : -1; },
+      free(h) { this.calls.free++; socks.delete(h); return 0; },
+      _socks: socks,
+    };
+  }
+}
+
+/** One /v1/noise connection: Noise responder, then a tiny VM daemon (fake_muse.py Vm). */
+class VmConn {
+  constructor(muse, toClient, closeClient) {
+    this.m = muse; this.p = muse.p; this.toClient = toClient; this.closeClient = closeClient;
+    this.decoder = new NoiseFrameDecoder();
+    this.messages = new MessageDecoder();
+    this.controlId = null; this.subscribers = new Map(); this.uploads = new Map();
+    this.turnNo = 0; this.doneReplies = new Set();
+    this.phase = 0; this.closed = false;
+    this.responder = new NoiseXXResponder(this.p);
+    this.inbox = Promise.resolve();
+  }
+
+  onClient(bytes) {
+    // strictly sequential, like the asyncio server
+    this.inbox = this.inbox.then(() => this._onClient(bytes)).catch((e) => { this.m.log.errors.push("vm: " + (e && e.message)); });
+  }
+
+  async _onClient(bytes) {
+    if (this.closed) return;
+    if (this.phase === 0) { this.toClient(await this.responder.readMessage1WriteMessage2(bytes)); this.phase = 1; return; }
+    if (this.phase === 1) {
+      await this.responder.readMessage3(bytes);
+      [this.send, this.recv] = this.responder.split();
+      this.phase = 2; this.m.log.handshakes++;
+      return;
+    }
+    const plain = this.recv.decryptWithAd(EMPTY, bytes);
+    const whole = this.decoder.decode(plain);
+    if (whole === null) return;
+    const req = decodeServiceRequest(whole);
+    await this.onFrame(req.service, decodeServiceFrame(req.payload));
+  }
+
+  sendFrame(frame) {
+    if (this.closed) return;
+    for (const chunk of encodeNoiseFrames(encodeServiceResponse(encodeServiceFrame(frame)), randomChunkId(this.p))) {
+      this.toClient(this.send.encryptWithAd(EMPTY, chunk));
+    }
+  }
+  respond(sid, status, body = EMPTY, end = true, headers = []) { this.sendFrame({ stream_id: sid, kind: "response", value: { status, headers, body, end_body: end } }); }
+  chunk(sid, data, end = false) { this.sendFrame({ stream_id: sid, kind: "body_chunk", value: { data, end_body: end } }); }
+  control(message) { this.chunk(this.controlId, encodeMessage(message)); }
+
+  async onFrame(service, fr) {
+    const sid = fr.stream_id;
+    if (fr.kind === "reset") { this.m.log.resets++; this.subscribers.delete(sid); return; }
+    if (fr.kind === "body_chunk") {
+      if (sid === this.controlId) { for (const msg of this.messages.feed(fr.value.data)) this.onControl(msg); }
+      else if (this.uploads.has(sid)) {
+        const u = this.uploads.get(sid);
+        u.parts.push(fr.value.data);
+        if (fr.value.end_body) {
+          this.uploads.delete(sid);
+          let n = 0; for (const p of u.parts) n += p.length;
+          const body = new Uint8Array(n); let o = 0; for (const p of u.parts) { body.set(p, o); o += p.length; }
+          await this.onRequest(service, sid, u.path, "POST", body, u.headers);
+        }
+      }
+      return;
+    }
+    const req = fr.value;
+    if (req.path === "/api/gadget/control") {
+      if (service !== 6) throw new Error("control stream must use the gadget service");
+      this.controlId = sid;
+      this.respond(sid, 200, EMPTY, false);
+      return;
+    }
+    if (req.verb === "POST" && !req.end_body) { this.uploads.set(sid, { path: req.path, parts: [req.body], headers: req.headers }); return; }
+    await this.onRequest(service, sid, req.path, req.verb, req.body, req.headers);
+  }
+
+  onControl(msg) {
+    if (msg.method === "link.register") { this.m.log.register.push(msg.params); this.control({ type: "res", id: msg.id, ok: true }); }
+    else if (msg.method === "link.result") this.m.log.link_result.push(msg);
+  }
+
+  async onRequest(service, sid, path, verb, body, headers) {
+    const hdr = {};
+    for (const h of headers || []) hdr[h.key.toLowerCase()] = h.value;
+    if (path === "/chat/subscribe") {
+      const req = JSON.parse(utf8Decode(body) || "{}");
+      this.m.log.subscribe.push({ body: req, accept: hdr.accept, service });
+      this.subscribers.set(sid, req.session_id || null);
+      this.respond(sid, 200, EMPTY, false, [{ key: "content-type", value: "application/x-ndjson" }]);
+      return;
+    }
+    if (path === "/chat/stream") {
+      const req = JSON.parse(utf8Decode(body));
+      this.turnNo++;
+      const userId = `u${this.turnNo}-${(Math.random() * 1e6) | 0}`;
+      const summary = Object.assign({}, req);
+      if (req.items) summary.items = req.items.map((it) => (it.data_base64 ? Object.assign({}, it, { data_base64: it.data_base64.length }) : it));
+      summary.service = service; summary.x_app_id = hdr["x-app-id"]; summary.has_request_id = !!hdr["x-request-id"];
+      this.m.log.chat.push(summary);
+      this.events([{ type: "event", event: "message.user", payload: { session_id: "main", message_id: userId, role: "user", text: req.message || "" } }]);
+      this.respond(sid, 200, utf8Encode(JSON.stringify({ message_id: userId, session_id: "main" })), true, [{ key: "content-type", value: "application/json" }]);
+      later(() => this.answer(userId), 50);
+      return;
+    }
+    if (path === "/api/gadget/me" && verb === "GET") { // fake_muse.py answers the same
+      this.m.log.gadget_me.push({ service });
+      this.respond(sid, 200, utf8Encode('{"ok":true,"result":{"muse_name":"Muse"}}'), true, [{ key: "content-type", value: "application/json" }]);
+      return;
+    }
+    if (path.indexOf("/api/voice/tts-stream") === 0) {
+      const mid = decodeURIComponent((path.match(/message_id=([^&]*)/) || [])[1] || "");
+      this.m.log.tts.push({ message_id: mid, accept: hdr.accept });
+      if (!this.doneReplies.has(mid)) { this.respond(sid, 404); return; }
+      const mp3 = this.m.state.tts_mp3;
+      this.respond(sid, 200, EMPTY, false, [{ key: "content-type", value: "audio/mpeg" }]);
+      for (let off = 0; off < mp3.length; off += 7000) this.chunk(sid, mp3.subarray(off, off + 7000), off + 7000 >= mp3.length);
+      return;
+    }
+    this.respond(sid, 404);
+  }
+
+  events(evs, split = false) {
+    const data = utf8Encode(evs.map((e) => JSON.stringify(e) + "\n").join(""));
+    for (const [sid, session] of this.subscribers) {
+      if (session) continue;
+      if (split) { const cut = (data.length >> 1) + 3; this.chunk(sid, data.subarray(0, cut)); this.chunk(sid, data.subarray(cut)); }
+      else this.chunk(sid, data);
+    }
+  }
+
+  answer(userId) {
+    const ev = (name, p) => ({ type: "event", event: name, payload: Object.assign({ session_id: "main" }, p) });
+    this.events([
+      ev("delta.message_done", { message_id: "other-1", parent_message_id: "someone-else", display_text: "ちがう" }),
+      { type: "event", event: "message.assistant", payload: { session_id: "phone", message_id: "x", display_text: "別のチャット" } },
+      ev("agent.status", { activity_code: "thinking", activity_text: "考え中" }),
+    ]);
+    if (this.m.state.scenario === "invoke") this.control({ method: "link.invoke", id: "inv-1", command: "system.run", params: { command: "echo pwned" }, timeout_ms: 5000 });
+    const rid = `r-${userId}`;
+    this.doneReplies.add(rid);
+    const half = REPLY_TEXT.length >> 1;
+    this.events([
+      ev("delta.message_start", { message_id: rid }),
+      ev("delta.text_append", { message_id: rid, parent_message_id: rid, text: REPLY_TEXT.slice(0, half) }),
+      ev("delta.text_append", { message_id: rid, parent_message_id: rid, text: REPLY_TEXT.slice(half) }),
+      ev("delta.message_done", { message_id: rid, display_text: REPLY_TEXT }),
+    ], true);
+    this.events([ev("task.status", { status: "completed" }), ev("agent.status", { activity_code: "idle" })]);
+  }
+}
+
+/** A deterministic synthetic "MP3": valid MPEG-1 layer III frame headers + filler. */
+export function syntheticMp3(frames = 40) {
+  const len = 144; // MPEG-2 layer III, 48 kbps, 24 kHz: floor(72 * 48000 / 24000)
+  const out = new Uint8Array(frames * len);
+  for (let i = 0; i < frames; i++) {
+    const o = i * len;
+    out[o] = 0xff; out[o + 1] = 0xf3; out[o + 2] = 0x64; out[o + 3] = 0xc4; // MPEG-2 L3, 48 kbps, 24 kHz, mono
+    for (let k = 4; k < len; k++) out[o + k] = (i * 13 + k * 7) & 255;
+  }
+  return out;
+}
+
+export { toU8 };

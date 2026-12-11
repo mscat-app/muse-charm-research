@@ -1,0 +1,19 @@
+# never publish: character photos and sprites made from them, Apple voice clips,
+# vendor firmware/apps/backups, models, recordings, build output
+app/tools/photos/
+app/tools/voice_samples/
+app/src/assets/muse/
+app/src/assets/voice/
+app/src/assets/voice.json
+app/src/assets/sprites.json
+app/src/main/index.ux
+*.pkg
+*.bin
+*.mp3
+models/
+recordings/
+backup/
+build/
+.glyphix-work/
+__pycache__/
+.DS_Store

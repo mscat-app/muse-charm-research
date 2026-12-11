@@ -1,0 +1,19 @@
+{
+  "name": "muse-cloud-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cloudflare Worker relay between a smartwatch and the user's Muse (Muse Gadgets SDK internet-gadget protocol, client side).",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test test/unit/",
+    "test:e2e": "node test/e2e.mjs",
+    "bench": "node test/bench_node.mjs 20",
+    "gen-vectors": "PYTHONPATH=../../third_party/muse-gadget-sdk/linux/src ../../venv-gadget/bin/python test/gen_sdk_vectors.py",
+    "dev": "wrangler dev --local --ip 127.0.0.1",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}

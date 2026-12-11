@@ -1,0 +1,13 @@
+# Local-test config: same Worker, no Workers AI binding (that one needs a
+# Cloudflare login even in dev). Vars/secrets come from --var on the command line.
+name = "muse-cloud-relay-test"
+main = "../src/index.js"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "MUSE_LINK"
+class_name = "MuseLink"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MuseLink"]

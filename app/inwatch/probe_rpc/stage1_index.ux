@@ -1,0 +1,61 @@
+<template>
+  <div class="root">
+    <text class="title">WearPro WebSocket probe</text>
+    <text class="lines">{{out}}</text>
+  </div>
+</template>
+
+<style>
+  .root { width: 368px; height: 448px; background-color: #000000; flex-direction: column; padding: 36px 20px; }
+  .title { color: #ffcc66; font-size: 22px; height: 34px; }
+  .lines { color: #ffffff; font-size: 17px; width: 328px; height: 360px; }
+</style>
+
+<script>
+// Gating probe for the in-watch Muse relay (inwatch/README.md, "Gating probe").
+// Zero-flash: runs on STOCK firmware. Asks the phone (WearPro) through
+// @system.rpc exec for each MAS service the patched WebSocket would use, plus a
+// name that surely does not exist. JS sees -1 for every failure, so the real
+// answer is in the watch log: compare the lines for each name with the control
+// in /1:/logs/glyphix.log and gx.log (copied read-only over USB).
+// Nothing is connected anywhere: the URL is example.invalid.
+import rpc from '@system.rpc'
+
+const NAMES = ['zz_probe_no_such_service', 'mas_websocket_connect', 'mas_websocket_send',
+  'mas_websocket_close', 'start_js_plugin', 'zz_probe_no_such_service']
+const PARAMS = { url: 'wss://example.invalid/v1/noise', header: '', max_message_size: 1024, socket_id: 'probe0' }
+
+// one name at a time; whatever exec does (callback, promise, throw, nothing),
+// a watchdog moves on after 12 s
+function probe(i, show) {
+  if (i >= NAMES.length) { show('PROBE DONE'); return }
+  const name = NAMES[i], t0 = Date.now()
+  let settled = false
+  const fin = (kind, v) => {
+    if (settled) return
+    settled = true
+    let txt = ''
+    try { txt = JSON.stringify(v) } catch (e) { txt = String(v) }
+    show(name + ' ' + kind + ' ' + (Date.now() - t0) + 'ms ' + String(txt).slice(0, 60))
+    setTimeout(() => probe(i + 1, show), 300)
+  }
+  show(name + ' start')
+  setTimeout(() => fin('timeout', null), 12000)
+  try {
+    const p = rpc.exec({ name, params: PARAMS, timeout: 5000,
+      success: (d) => fin('ok', d), fail: (d, code) => fin('fail', { d, code }) })
+    show('  exec returned ' + typeof p)
+    if (p && typeof p.then === 'function') p.then((d) => fin('ok', d), (e) => fin('reject', String(e && (e.message || e.code) || e)))
+  } catch (e) { fin('throw', String(e && e.message || e)) }
+}
+
+export default {
+  data: { out: 'start…' },
+  onShow() {
+    const lines = []
+    const show = (l) => { console.log('[probe] ' + l); lines.push(l); if (lines.length > 16) lines.shift(); this.out = lines.join('\n') }
+    show('rpc: ' + typeof rpc + ' exec: ' + typeof (rpc && rpc.exec))
+    probe(0, show)
+  },
+}
+</script>

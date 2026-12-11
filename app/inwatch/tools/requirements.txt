@@ -1,0 +1,5 @@
+# Python packages for the inwatch build and verification tools (fwpatch/build.sh, native/build.sh).
+# Tested with the macOS system Python 3.9.6 (/usr/bin/python3).
+pyelftools==0.32   # minilink.py (ELF reader)
+capstone==5.0.9    # validate_ota.py, verify_addrs.py, trng_evidence.py (Thumb-2 disassembly)
+unicorn==2.1.4     # emu_blob.py, emu_bind.py, bench_m33.py (Cortex-M33 emulation)

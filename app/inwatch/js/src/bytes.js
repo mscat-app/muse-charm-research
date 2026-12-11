@@ -1,0 +1,144 @@
+// Byte helpers for a QuickJS 2021 watch runtime: no TextEncoder, no atob/btoa,
+// no Buffer, no BigInt. Everything is Uint8Array.
+
+export const EMPTY = new Uint8Array(0);
+
+export function concat(...parts) {
+  let n = 0;
+  for (const p of parts) n += p.length;
+  const out = new Uint8Array(n);
+  let i = 0;
+  for (const p of parts) { out.set(p, i); i += p.length; }
+  return out;
+}
+
+export function concatList(parts) { return concat(...parts); }
+
+export function equal(a, b) {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
+  return d === 0;
+}
+
+const HEX = "0123456789abcdef";
+export function toHex(b) {
+  let s = "";
+  for (let i = 0; i < b.length; i++) s += HEX.charAt(b[i] >>> 4) + HEX.charAt(b[i] & 15);
+  return s;
+}
+export function fromHex(h) {
+  const o = new Uint8Array(h.length >>> 1);
+  for (let i = 0; i < o.length; i++) o[i] = parseInt(h.substr(2 * i, 2), 16);
+  return o;
+}
+
+/** UTF-8 encode a JS string (lone surrogates become U+FFFD, like TextEncoder). */
+export function utf8Encode(s) {
+  const out = [];
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charCodeAt(i);
+    if (c >= 0xd800 && c < 0xe000) {
+      const c2 = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (c < 0xdc00 && c2 >= 0xdc00 && c2 < 0xe000) { c = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00); i++; }
+      else c = 0xfffd;
+    }
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  return new Uint8Array(out);
+}
+
+export function utf8Length(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++; }
+    else n += 3;
+  }
+  return n;
+}
+
+export class Utf8Error extends Error {}
+
+/**
+ * UTF-8 decode. fatal=true throws Utf8Error on malformed input (like
+ * TextDecoder("utf-8", {fatal: true})); otherwise bad sequences become U+FFFD.
+ */
+export function utf8Decode(b, fatal = false) {
+  let s = "";
+  const n = b.length;
+  let i = 0;
+  const bad = () => { if (fatal) throw new Utf8Error("invalid utf-8"); s += "�"; };
+  let chunk = [];
+  const flush = () => { if (chunk.length) { s += String.fromCharCode.apply(null, chunk); chunk = []; } };
+  while (i < n) {
+    const c = b[i];
+    if (c < 0x80) { chunk.push(c); i++; if (chunk.length > 4096) flush(); continue; }
+    let need, cp, min;
+    if (c >= 0xc2 && c <= 0xdf) { need = 1; cp = c & 0x1f; min = 0x80; }
+    else if (c >= 0xe0 && c <= 0xef) { need = 2; cp = c & 0x0f; min = 0x800; }
+    else if (c >= 0xf0 && c <= 0xf4) { need = 3; cp = c & 0x07; min = 0x10000; }
+    else { flush(); bad(); i++; continue; }
+    let ok = true;
+    for (let k = 1; k <= need; k++) {
+      const cc = b[i + k];
+      if (cc === undefined || (cc & 0xc0) !== 0x80) { ok = false; break; }
+      cp = (cp << 6) | (cc & 0x3f);
+    }
+    if (!ok || cp < min || cp > 0x10ffff || (cp >= 0xd800 && cp < 0xe000)) { flush(); bad(); i++; continue; }
+    i += need + 1;
+    if (cp >= 0x10000) { cp -= 0x10000; chunk.push(0xd800 + (cp >> 10), 0xdc00 + (cp & 1023)); }
+    else chunk.push(cp);
+    if (chunk.length > 4096) flush();
+  }
+  flush();
+  return s;
+}
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+export function b64Encode(b) {
+  const parts = [];
+  let s = "";
+  let i;
+  for (i = 0; i + 2 < b.length; i += 3) {
+    const n = (b[i] << 16) | (b[i + 1] << 8) | b[i + 2];
+    s += B64.charAt(n >> 18) + B64.charAt((n >> 12) & 63) + B64.charAt((n >> 6) & 63) + B64.charAt(n & 63);
+    if (s.length >= 8192) { parts.push(s); s = ""; }
+  }
+  if (i < b.length) {
+    let n = b[i] << 16;
+    if (i + 1 < b.length) n |= b[i + 1] << 8;
+    s += B64.charAt(n >> 18) + B64.charAt((n >> 12) & 63) + (i + 1 < b.length ? B64.charAt((n >> 6) & 63) : "=") + "=";
+  }
+  parts.push(s);
+  return parts.join("");
+}
+
+/** Read a little-endian u32. */
+export function readU32LE(b, off) {
+  return (b[off] | (b[off + 1] << 8) | (b[off + 2] << 16) | (b[off + 3] << 24)) >>> 0;
+}
+
+/** An ArrayBuffer holding exactly the bytes of a view (native APIs ignore offsets). */
+export function toArrayBuffer(u8) {
+  if (u8 instanceof ArrayBuffer) return u8;
+  if (u8.byteOffset === 0 && u8.byteLength === u8.buffer.byteLength && u8.buffer instanceof ArrayBuffer) return u8.buffer;
+  return u8.slice().buffer;
+}
+
+/** A Uint8Array copy of ArrayBuffer / SharedArrayBuffer / typed array data. */
+export function toU8(data) {
+  if (data instanceof Uint8Array) return data;
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return new Uint8Array(data);
+}
+
+/** JSON as Python's json.dumps(obj, separators=(",", ":")) writes it (ensure_ascii). */
+export function pyJson(obj) {
+  return JSON.stringify(obj).replace(/[\u0080-￿]/g, (c) => "\\u" + ("000" + c.charCodeAt(0).toString(16)).slice(-4));
+}
