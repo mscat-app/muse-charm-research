@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.mscat.mac-snap</string>
+<key>CFBundleName</key><string>mac_snap</string>
+<key>NSCameraUsageDescription</key><string>時計の画面を写して、試験の結果を確かめるため</string>
+</dict></plist>

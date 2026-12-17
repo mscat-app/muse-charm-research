@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // One control session with a Muse VM: a JS port (for the watch) of the parts
 // of the Muse Gadgets SDK linux/src/musegadget/link_client.py (Apache-2.0,
 // Meta) that a relay needs, via the cloud relay's link.js.
@@ -14,7 +17,7 @@
 // This relay registers NO commands and answers every link.invoke with an
 // error: Muse gets no control over the watch through it.
 
-import { concat, concatList, utf8Encode, utf8Decode, readU32LE, b64Encode, pyJson, EMPTY, toHex } from "./bytes.js";
+import { concat, concatList, utf8Encode, utf8Decode, readU32LE, b64Encode, pyJson, pyJsonB64Parts, EMPTY, toHex } from "./bytes.js";
 import { NoiseXXInitiator } from "./noise.js";
 import { NoiseTransport } from "./transport.js";
 import { uuid4 } from "./random.js";
@@ -25,6 +28,10 @@ export const CONTROL_PATH = "/api/gadget/control";
 export const CHAT_PATH = "/chat/stream";
 export const GADGET_ME_PATH = "/api/gadget/me"; // link_client.py GADGET_ME_PATH (also the liveness probe)
 export const APP_ID = "musegadget"; // link_client.py APP_ID, sent as x-app-id
+const MIN_NOISE_MSG2 = 96;   // noise.js MIN_MSG2_LEN: e (32) + encrypted s (48) + payload tag (16)
+const MSG2_JOIN_MS = 1500;   // how long to wait for the rest of a message 2 that came in pieces
+// printable ASCII of a short piece (an error text would show here), else ""
+const printable = (u8) => { let s = ""; for (const b of u8) s += b >= 32 && b < 127 ? String.fromCharCode(b) : "."; return /[A-Za-z]{4}/.test(s) ? JSON.stringify(s.slice(0, 64)) : ""; };
 const MAX_INBOUND_MESSAGE = 4 * 1024 * 1024;
 const MAX_CONTROL_MESSAGE_BYTES = 256 * 1024;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -161,11 +168,12 @@ export class LinkSession {
     this.provider = provider; this.noiseKeys = noiseKeys;
     this.handshakeTimeoutMs = handshakeTimeoutMs; this.openTimeoutMs = openTimeoutMs; this.userAgent = userAgent;
     this.lastRxAt = 0;
+    this.lastTxAt = 0; // 9.1.25: when we last sent anything (the keepalive goes 15 s after it)
     this.streams = new Map();
     this.controlId = 0; this.registerId = ""; this.decoder = new MessageDecoder();
     this.closed = false; this.registered = deferred(); this.ended = deferred();
     this.outcome = null;
-    this.stats = { invokesRefused: 0, framesIn: 0, framesOut: 0, bytesIn: 0, bytesOut: 0 };
+    this.stats = { invokesRefused: 0, framesIn: 0, framesOut: 0, bytesIn: 0, bytesOut: 0, keepalives: 0 };
     this.timing = {};
     this.inlineMax = MAX_INLINE_REQUEST_BYTES; this.chunkBytes = REQUEST_CHUNK_BYTES;
     this.registeredAt = null;
@@ -223,6 +231,38 @@ export class LinkSession {
       }
       return inbox.shift();
     };
+    // the next message if one comes within ms, else null
+    const nextWithin = async (ms) => {
+      if (inbox.length) return inbox.shift();
+      if (this.closed || ms <= 0) return null;
+      let timer = null;
+      await new Promise((r) => { waiter = r; this._wakeHandshake = r; timer = setTimeout(r, ms); });
+      clearTimeout(timer);
+      if (waiter) waiter = null;
+      return inbox.length ? inbox.shift() : null;
+    };
+    // Message 2 as one byte string. On the watch the phone relays the WebSocket (WearPro/MAS); on
+    // 2026-12-13 message 2 arrived as 32 bytes (Noise needs >= 96), so a message split into pieces
+    // is joined here, and the piece sizes are logged (sizes and the first bytes of a short piece:
+    // an ephemeral public key or an error text, nothing secret).
+    const readMsg2 = async (m1) => {
+      let m2 = await next();
+      if (typeof m2 === "string") throw new Error("Noise handshake got a text frame: " + m2.slice(0, 80));
+      if (m2.length >= MIN_NOISE_MSG2) { this.log(`noise msg2: ${m2.length} bytes in 1 piece`); return m2; }
+      const sizes = [m2.length];
+      this.log(`noise msg2 short piece: ${m2.length} bytes ${toHex(m2.subarray(0, 32))} ${printable(m2)}`);
+      if (m1 && m2.length === m1.length && toHex(m2) === toHex(m1)) this.log("noise msg2 piece is our own msg1 (loopback)");
+      const until = Date.now() + MSG2_JOIN_MS;
+      while (m2.length < MIN_NOISE_MSG2) {
+        const more = await nextWithin(until - Date.now());
+        if (more == null) break;
+        if (typeof more === "string") { this.log(`noise msg2 then a text frame: ${more.slice(0, 80)}`); break; }
+        sizes.push(more.length);
+        m2 = concat(m2, more);
+      }
+      this.log(`noise msg2 pieces ${JSON.stringify(sizes)} -> ${m2.length} bytes`);
+      return m2;
+    };
     const hs = async () => {
       const ini = new NoiseXXInitiator(this.provider, this.noiseKeys || {});
       const m1 = await ini.writeMessage1();
@@ -230,9 +270,11 @@ export class LinkSession {
       // Make our static key while message 2 is on its way, not in the responder's msg2 -> msg3 window.
       const sp = ini.prepareStatic();
       sp.catch(() => {});
-      const m2 = await next();
+      // msg1 is our ephemeral PUBLIC key (not secret): logged so a 32-byte "msg2" can be compared with it
+      // (2026-12-13: the Mac relay saw nothing from the watch, yet the watch got 32 bytes back).
+      this.log(`noise msg1 sent: ${m1.length} bytes ${toHex(m1.subarray(0, 32))}`);
+      const m2 = await readMsg2(m1);
       await sp;
-      if (typeof m2 === "string") throw new Error("Noise handshake got a text frame");
       await ini.readMessage2(m2);
       // A pinned responder key is checked before message 3 (our static key) and link.register go out.
       if (pinRemoteStatic && toHex(ini.remoteStatic || EMPTY) !== String(pinRemoteStatic).toLowerCase()) {
@@ -268,6 +310,7 @@ export class LinkSession {
     if (this.closed) throw new Error("session closed");
     this.ws.send(bytes);
     this.stats.bytesOut += bytes.length;
+    this.lastTxAt = Date.now();
   }
 
   /** Encrypt and send now; failures end the session. Returns a resolved/rejected promise. */
@@ -276,6 +319,7 @@ export class LinkSession {
       if (this.closed) throw new Error("session closed");
       const frames = makeFrames();
       for (const f of frames) { this.ws.send(f); this.stats.framesOut++; this.stats.bytesOut += f.length; }
+      this.lastTxAt = Date.now();
       return Promise.resolve();
     } catch (e) {
       if (!quiet) this._end("send_failed", e);
@@ -305,6 +349,20 @@ export class LinkSession {
     if (encodeMessage(msg).length > MAX_CONTROL_MESSAGE_BYTES) throw new Error("link.register exceeds the VM's control message budget");
     this.sendControl(msg).catch(() => {});
     this.log(`sent link.register as ${this.device.nodeId}`);
+  }
+
+  /**
+   * 9.1.25: the SDK's keepalive (zephyr/src/mg_vm_link.c send_keepalive, esp32 noise_control.cpp
+   * ble_keepalive): an empty BodyChunk (end_body false) on the open control stream. No new POST. Our
+   * control stream is POST /api/gadget/control on the gadget service (as link_client.py), so the chunk
+   * goes there: 38 bytes on the wire. A failed send ends the session, as the SDK's does. -> true if sent.
+   */
+  keepalive() {
+    if (!this.alive || !this.controlId || !this.transport) return false;
+    this._send(() => this.transport.bodyChunk(this.controlId, EMPTY, { service: "gadget" })).catch(() => {});
+    if (this.closed) return false; // _send ended the session synchronously
+    this.stats.keepalives++;
+    return true;
   }
 
   sendControl(message) {
@@ -351,7 +409,12 @@ export class LinkSession {
       fr = this.transport.decryptFrame(data);
       this.stats.framesIn++;
       this.lastRxAt = Date.now();
-    } catch (e) { this._end("closed", e); return; }
+      // progress every 25 frames (G12 2026-12-13: the watch app stopped while the reply was coming in)
+      if (this.stats.framesIn % 25 === 0) this.log(`rx ${this.stats.framesIn} frames, ${this.stats.bytesIn} bytes`);
+    } catch (e) {
+      this.log(`frame ${this.stats.framesIn + 1} (${data.length} bytes) did not decrypt: ${safeError(e).slice(0, 80)}`);
+      this._end("closed", e); return;
+    }
     if (!fr) return;
     const s = this.streams.get(fr.stream_id);
     if (s) {
@@ -390,17 +453,23 @@ export class LinkSession {
     if (this.closed) throw new Error("Muse session is not connected");
     const stream = new Stream(maxBytes, onData || (() => {}));
     let sid;
-    const parts = body.length > this.inlineMax;
+    // body is bytes, or a piece source { length, next() } (pyJsonB64Parts) that always goes up in chunks
+    const source = typeof body.next === "function";
+    const parts = source || body.length > this.inlineMax;
     await this._send(() => {
       const r = this.transport.httpRequest(method, path, { body: parts ? EMPTY : body, service, headers, endBody: !parts });
       sid = r.stream_id; this.streams.set(sid, stream);
       return r.frames;
     });
     if (parts) {
-      for (let off = 0; off < body.length; off += this.chunkBytes) {
-        const part = body.subarray(off, off + this.chunkBytes);
-        const last = off + part.length === body.length;
+      const total = body.length;
+      for (let off = 0; off < total;) {
+        let part = source ? body.next() : body.subarray(off, off + this.chunkBytes);
+        if (!part || !part.length) throw new Error("request body ended early");
+        off += part.length;
+        const last = off >= total;
         await this._send(() => this.transport.bodyChunk(sid, part, { service, endBody: last }));
+        part = null;
         // Let inbound events and the UI run between large chunks.
         await new Promise((r) => setTimeout(r, 0));
       }
@@ -470,12 +539,18 @@ export class LinkSession {
   /** link_client.py send_voice (wav: Uint8Array RIFF/WAVE, at most 2 MiB) */
   sendVoice(wav, { sessionId = null, message = "", outputModality = null, device = null } = {}) {
     if (!wav.length || wav.length > MAX_VOICE_BYTES) throw new Error("voice note must contain at most 2 MiB of WAV audio");
-    const voice = { type: "file", mime_type: "audio/wav", filename: "voice_note.wav", data_base64: b64Encode(wav) };
+    // the body is made one chunk at a time (pyJsonB64Parts): same JSON bytes as before, and only one
+    // chunk of it is ever on the heap next to the WAV
+    const MARK = "\u0000museDirect-voice\u0000";
+    const voice = { type: "file", mime_type: "audio/wav", filename: "voice_note.wav", data_base64: MARK };
     const body = { message, device_id: this.device.nodeId, items: [...(message.trim() ? [{ type: "text", text: message }] : []), voice] };
     if (sessionId) body.session_id = sessionId;
     if (outputModality != null) body.output_modality = outputModality;
     if (device != null) body.device = device;
-    return this._postChat(body);
+    return this.request("POST", CHAT_PATH, {
+      body: pyJsonB64Parts(body, MARK, wav, this.chunkBytes),
+      headers: this.headers([{ key: "Content-Type", value: "application/json" }]),
+    });
   }
 
   /**
@@ -521,13 +596,13 @@ export class LinkSession {
   }
 
   /** link_client.py stream_tts, buffered: MP3 bytes for a voice-modality reply. */
-  async fetchTts(messageId, { timeoutMs = 60000, maxBytes = MAX_TTS_BYTES } = {}) {
+  async fetchTts(messageId, { timeoutMs = 60000, maxBytes = MAX_TTS_BYTES, onChunk = null } = {}) {
     const id = encodeURIComponent(messageId);
     for (const prefix of ["/api/voice/tts-stream", "/voice/tts-stream"]) {
       const chunks = [];
       const path = `${prefix}?message_id=${id}`;
       const { stream, sid } = await this._start("GET", path, {
-        maxBytes, onData: (d) => chunks.push(d),
+        maxBytes, onData: (d) => { chunks.push(d); if (onChunk) { try { onChunk(d); } catch (e) { /* the caller's problem */ } } },
         headers: this.headers([{ key: "Accept", value: "audio/mpeg" }]),
       });
       try {

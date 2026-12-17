@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // Muse Noise protocol for the client (initiator) side, in WebCrypto-only JS.
 //
 // A port of the Muse Gadgets SDK's Python reference (Apache-2.0, Meta):

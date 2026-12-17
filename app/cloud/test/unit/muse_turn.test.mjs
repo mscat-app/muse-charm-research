@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // Port of the SDK's linux/tests/test_muse_turn.py (and two send_and_wait cases
 // from test_send_and_wait.py) against src/muse_turn.js.
 import { test } from "node:test";

@@ -5,7 +5,7 @@ export { websocketFactoryConnector, gxwsConnector, pickConnector, headerLines } 
 export { createJsCryptoProvider, createNativeCryptoProvider, createAutoCryptoProvider, nativeSelfTest, findNativeTrng, NATIVE_NAMES } from "./crypto_provider.js";
 export { createRandom, sampleJitter } from "./random.js";
 export { saveMp3, playFile, playMp3, DEFAULT_TTS_URI } from "./tts.js";
-export { mp3DurationMs, isMp3, isWav, wavFromPcm } from "./audio.js";
+export { mp3DurationMs, mp3Cut, isMp3, isWav, wavFromPcm } from "./audio.js";
 export { LinkSession } from "./link.js";
 export { USER_AGENT, SDK_VERSION } from "./muse_api.js";
 export { safeError } from "./redact.js";

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send AT+WRX=adfu the moment the CDC port appears (PLAN_en.md section 1 item 6b).
+"""Send AT+WRX=adfu the moment the CDC port appears (a private note section 1 item 6b).
 
 For crash-loop cases where the app only stays up briefly: poll the I/O Registry
 (read-only) for 10d6:b00a and, as soon as it appears, open the single

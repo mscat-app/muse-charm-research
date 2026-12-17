@@ -1,7 +1,7 @@
 # adfu_ro: read-only ADFU eMMC dump tool (DT Ultra 4 Pro, ATS3085S "leopard")
 
 Status: **offline only. Tested against the in-process mock, never against the watch.**
-Implements recovery PLAN section 1 item 3. Static background: `research_private/recovery_2026-12-11/static2/loader_af.md`.
+Implements recovery PLAN section 1 item 3. Static background: `private_notes`.
 
 ## What it does
 
@@ -88,7 +88,7 @@ python3 -m unittest discover -s adfu_ro/tests -t .
 
 # offline rehearsal against the mock (synthetic eMMC with DT layout)
 python3 -m adfu_ro plan
-python3 -m adfu_ro dump --loader ../../../research_private/recovery_2026-12-11/adfu/dl/leo_prebuilt/adfus_u.bin \
+python3 -m adfu_ro dump --loader private_notes/adfus_u.bin \
     --out /tmp/mock_dump.bin --mock-stale 0xd4000:2 --mock-packet-limit 64
 
 # verify any dump file offline
@@ -103,28 +103,28 @@ Exit codes: 0 ok, 2 refused (nothing sent), 3 dump failed (session ended with `a
 ### G4 / G5 command lines: requires explicit user approval, NOT RUN YET
 
 Preconditions (PLAN section 2): G3 done and understood; battery > 60 %, charger connected; 1.4a answered
-(`static2/loader_af.md`). The tool polls for 10d6:10d6 (`--wait`); the ADFU entry itself (for example the
+(`private notes`). The tool polls for 10d6:10d6 (`--wait`); the ADFU entry itself (for example the
 separate `host/` tooling sending `AT+WRX=adfu` on the CDC port) is a separate, separately approved step and is
 not done by this tool. Start the tool first, then trigger ADFU, so the ROM sees a host within its ~8-11 s.
 
 ```bash
-mkdir -p ../../../research_private/recovery_2026-12-11/dumps
+mkdir -p private_notes
 
 # G4 - requires explicit user approval, not run yet
 python3 -m adfu_ro dump --real --i-have-user-approval-for-G4 --wait 30 \
-    --loader ../../../research_private/recovery_2026-12-11/adfu/dl/leo_prebuilt/adfus_u.bin \
+    --loader private_notes/adfus_u.bin \
     --start 0x10000 --length 0x8000 \
     --param-raw ../../../firmware/patched/work/stock/param_raw.bin \
-    --out ../../../research_private/recovery_2026-12-11/dumps/g4_0x10000_0x8000.bin
+    --out private_notes/g4_0x10000_0x8000.bin
 
 # G5 - requires explicit user approval, not run yet
 python3 -m adfu_ro dump --real --i-have-user-approval-for-G5 --wait 30 \
-    --loader ../../../research_private/recovery_2026-12-11/adfu/dl/leo_prebuilt/adfus_u.bin \
+    --loader private_notes/adfus_u.bin \
     --start 0x0 --length 0x480000 \
     --param-raw ../../../firmware/patched/work/stock/param_raw.bin \
     --stock-app ../../../firmware/patched/work/stock/app.bin \
-    --stock-mbrec ../../../research_private/recovery_2026-12-11/review-adfu/mbrec.dec \
-    --out ../../../research_private/recovery_2026-12-11/dumps/g5_0x0_0x480000.bin
+    --stock-mbrec private_notes/mbrec.dec \
+    --out private_notes/g5_0x0_0x480000.bin
 
 # Only if a run exits with code 4 (loader left running) - requires explicit user approval, not run yet
 python3 -m adfu_ro end-session --real --i-have-user-approval-for-G5 --wait 5
@@ -132,7 +132,7 @@ python3 -m adfu_ro end-session --real --i-have-user-approval-for-G5 --wait 5
 
 Notes: G4 reads only inside 0x10000..0x18000 (decoys and probes included). The G4 `param_raw.bin` comparison covers the first 0x400 bytes (the file length). Whether fw0_boot on eMMC
 equals the decompressed `mbrec.dec` is UNPROVEN, so that comparison is informational. The G5 dump contains
-secrets (yzl_auth, link keys): keep it in `research_private`, make two offline copies, never publish.
+secrets (yzl_auth, link keys): keep it in `private_notes`, make two offline copies, never publish.
 Optional further G5 ranges (sdfs_k 0xcf00000+0x300000, fw0_temp 0xd200000+0x200000) are separate runs
 with their own output files.
 
@@ -152,7 +152,7 @@ fw1_para is 0x18000..0x20000 and not in this step).
 # ADFU entry as in G3/G4 (host/: armed adfu_wait.py, then at_safe.py sends the ADFU command), then:
 ../.venv/bin/python -E -s -m adfu_ro romread --real --i-have-user-approval-for-G4R --wait 30 \
     --param-raw ../../../firmware/patched/work/stock/param_raw.bin \
-    --out ../../../research_private/recovery_2026-12-11/g4/g4r_para_0x10000.bin
+    --out private_notes/g4r_para_0x10000.bin
 ```
 
 Exit codes as above; 4 means the RESET was not sent or 10d6:10d6 stayed listed: follow the printed text (do not
@@ -161,7 +161,7 @@ drain). Offline rehearsal: `tests/test_romread.py` runs the whole command agains
 
 ### G6: write-path canary (`canary`): requires explicit user approval, NOT RUN YET
 
-Static basis: `research_private/recovery_2026-12-11/static3/g6_write_path.md`. One fixed block, **0xd480000+0x4000**
+Static basis: `private_notes`. One fixed block, **0xd480000+0x4000**
 (middle of runtimelog, a log area); there is no option to choose another address. Sequence: loader (dt-emmc patch
 required) -> `is` sub=1 -> witnessed read of the block (no unwitnessed sector allowed, decoys only in 0x0..0xd500000)
 -> original saved to `<out>` (mode 600, exclusive) + `<out>.manifest.json` BEFORE any write -> the SAME bytes written
@@ -180,8 +180,8 @@ Limit: writing identical bytes proves the protocol and that the block is undamag
 # offline rehearsal (mock): python3 -m adfu_ro canary --loader <adfus_u.bin> --loader-patch dt-emmc --out /tmp/c.bin
 # ADFU entry as in G4/G5 (host/ tooling), then - requires explicit user approval, not run yet:
 ../.venv/bin/python -E -s -m adfu_ro canary --real --i-have-user-approval-for-G6 --wait 30 \
-    --loader ../../../research_private/recovery_2026-12-11/adfu/dl/leo_prebuilt/adfus_u.bin --loader-patch dt-emmc \
-    --out ../../../research_private/recovery_2026-12-11/g6/g6_runtimelog_0xd480000.bin
+    --loader private_notes/adfus_u.bin --loader-patch dt-emmc \
+    --out private_notes/g6_runtimelog_0xd480000.bin
 ```
 
 ## Files
@@ -238,15 +238,15 @@ ACPT/ACTH/NVRS · `fakeimage.py` synthetic fixtures · `safety.py` refusals · `
   残ることがある。ランダムな破損は 2 回一致の条件で検出できるが、毎回同じ壊れ方をする場合は検出できない。
 
 ### G4 / G5 のコマンド
-上の英語セクションのコマンドをそのまま使う。**どちらもユーザーの明示的な承認が必要で、まだ実行していない。**
-G5 のダンプには秘密情報が含まれるので `research_private` 以外に置かず、公開しないこと。
+上の英語セクションのコマンドをそのまま使う。**どちらも所有者の明示的な承認が必要で、まだ実行していない。**
+G5 のダンプには秘密情報が含まれるので `private_notes` 以外に置かず、公開しないこと。
 
 ### G6（書き込み経路のカナリア）
 固定の 1 ブロック 0xd480000+0x4000（runtimelog の中央、ログ領域）だけを対象にする。読み出し（確認付き）→
 元のバイト列を書き込み前に保存 → **同じバイト列を同じ場所に**書き戻す → 1 秒待つ → 確認付きで読み戻して比較 →
 不一致なら元のバイト列を最大 2 回書き直す → 必ず `af` sub=1。消去 (`es`) は常に拒否。G3/G4/G5 では書き込みは
 今まで通り一切送れない。同じ内容を書くので「カードに本当に書けたか」までは証明できない（プロトコルと
-ブロックが壊れていないことの確認）。コマンドは上の英語セクションのとおり。**ユーザーの明示的な承認が必要で、
+ブロックが壊れていないことの確認）。コマンドは上の英語セクションのとおり。**所有者の明示的な承認が必要で、
 まだ実行していない。**
 
 ### G4R（ROM 自身のカード読み出しで fw0_para を読む）
@@ -254,4 +254,4 @@ G4 では公開ローダーの `is` sub=1 がこの個体の eMMC を初期化�
 `../romstub` の小さなスタブ経由で ROM の `p_brom_card_read` を呼び、0x10000..0x18000 を 2 回読んで比較し、
 最後にスタブの RESET（WD_CTL = 0x5f）で通常起動に戻す。RESET は finally から必ず送る。
 読み出し範囲は 0x10000..0x18000 に固定（fw0_para のみ。fw1_para は 0x18000..0x20000 で対象外）。
-コマンドは上の英語セクションのとおり。**ユーザーの明示的な承認が必要で、まだ実行していない。**
+コマンドは上の英語セクションのとおり。**所有者の明示的な承認が必要で、まだ実行していない。**

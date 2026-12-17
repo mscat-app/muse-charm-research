@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# G3 runbook: ADFU round trip (PLAN_en.md section 2, step G3; revised 2026-12-11).
+# G3 runbook: ADFU round trip (a private note section 2, step G3; revised 2026-12-11).
 #
 #   1. start adfu_wait.py in the background (passive ioreg poller)
 #   2. wait until its heartbeat says "armed"
@@ -74,7 +74,7 @@ STEP_SUMMARY=("$PY" "$HERE/adfu_wait.py" --summarize "$LOG")
 banner
 
 if [[ "$REAL" -eq 1 && "$APPROVED" -ne 1 ]]; then
-  echo "REFUSED: --real requires --i-have-user-approval-for-G3 (user go-ahead for G3)." >&2
+  echo "REFUSED: --real requires --i-have-user-approval-for-G3 (owner go-ahead for G3)." >&2
   exit 2
 fi
 if [[ "$REAL" -eq 1 && ( -z "$LOADER" || ! -f "$LOADER" ) ]]; then

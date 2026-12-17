@@ -5,7 +5,7 @@ devices by running `ioreg -p IOUSB -l -w0` (or by reading recorded/synthesised
 ioreg text for tests). Nothing in this module opens, claims or talks to a USB
 device: no USB library, no IOKit user client, no serial port.
 
-Device IDs used by the recovery work (see PLAN_en.md section 0.3):
+Device IDs used by the recovery work (see a private note section 0.3):
   10d6:10d6  ROM ADFU (BROM USB descriptor)
   10d6:b00a  app firmware, USB CDC ("charging mode", AT port)
   10d6:b00b  app firmware, USB mass storage

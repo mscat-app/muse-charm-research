@@ -41,7 +41,7 @@ STUCK_TEXT = (
     "  * Do NOT unplug USB.\n"
     "  * If 10d6:10d6 is still listed and answers, end it with the exit PROVEN in G3 (loader in RAM, 'af' sub=1):\n"
     "      ../.venv/bin/python -E -s -m adfu_ro roundtrip --loader <adfus_u.bin> --real --i-have-user-approval-for-G3\n"
-    "    (a real step: ask the user first).\n"
+    "    (a real step: ask the owner first).\n"
     "  * If it does not answer (stub stuck with interrupts masked): power-key long press (8/12 s, UNPROVEN on\n"
     "    this unit) or let the battery drain. The stub has no storage write path.\n")
 

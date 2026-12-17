@@ -284,13 +284,29 @@ def cmd_canary(args, log=print, transport_factory=None, sleep=None):
     return canary.cmd_canary(args, log=log, transport_factory=transport_factory, sleep=sleep)
 
 
+# ------------------------------------------------------------------ G8a / G8
+def cmd_measure(args, log=print, transport_factory=None, sleep=None, clock=None):
+    from . import canary
+    return canary.cmd_measure(args, log=log, transport_factory=transport_factory, sleep=sleep, clock=clock)
+
+
+def cmd_restore(args, log=print, transport_factory=None, sleep=None, clock=None):
+    from . import restore
+    return restore.cmd_restore(args, log=log, transport_factory=transport_factory, sleep=sleep, clock=clock)
+
+
+def cmd_patch(args, log=print, transport_factory=None, sleep=None, clock=None):
+    from . import patchwrite
+    return patchwrite.cmd_patch(args, log=log, transport_factory=transport_factory, sleep=sleep, clock=clock)
+
+
 # ------------------------------------------------------------------ parser
 def _add_real(p):
     p.add_argument("--real", action="store_true", help="use real USB (10d6:10d6 only). Default: mock")
     p.add_argument("--i-have-user-approval-for-G4", dest="i_have_user_approval_for_G4", action="store_true",
-                   help="PLAN step G4 approved by the user (range 0x10000..0x18000)")
+                   help="PLAN step G4 approved by the owner (range 0x10000..0x18000)")
     p.add_argument("--i-have-user-approval-for-G5", dest="i_have_user_approval_for_G5", action="store_true",
-                   help="PLAN step G5 approved by the user (range inside 0x0..0xd500000)")
+                   help="PLAN step G5 approved by the owner (range inside 0x0..0xd500000)")
     p.add_argument("--wait", type=float, default=0.0, help="real only: seconds to poll for 10d6:10d6")
 
 
@@ -355,7 +371,7 @@ def build_parser():
     p.add_argument("--retries", type=int, default=2, help="extra double reads after a mismatch (0..4)")
     p.add_argument("--real", action="store_true", help="use real USB (10d6:10d6 only)")
     p.add_argument("--i-have-user-approval-for-G4R", dest="i_have_user_approval_for_G4R", action="store_true",
-                   help="PLAN step G4R (ROM-only stub read of 0x10000..0x18000) approved by the user")
+                   help="PLAN step G4R (ROM-only stub read of 0x10000..0x18000) approved by the owner")
     p.add_argument("--wait", type=float, default=0.0, help="seconds to poll for 10d6:10d6")
     _add_verify_opts(p)
     p.set_defaults(f=cmd_romread)
@@ -368,7 +384,7 @@ def build_parser():
     p.add_argument("--max-retries", type=int, default=8, help="extra reads per witnessed block read (0..16)")
     p.add_argument("--real", action="store_true", help="use real USB (10d6:10d6 only). Default: mock")
     p.add_argument("--i-have-user-approval-for-G6", dest="i_have_user_approval_for_G6", action="store_true",
-                   help="PLAN step G6 (write-path canary on 0xd480000+0x4000) approved by the user")
+                   help="PLAN step G6 (write-path canary on 0xd480000+0x4000) approved by the owner")
     p.add_argument("--i-have-user-approval-for-G6b", dest="i_have_user_approval_for_G6b", action="store_true",
                    help="PLAN step G6b approved: write the proof pattern once, verify, restore the original")
     p.add_argument("--prove-persistence", action="store_true",
@@ -376,6 +392,55 @@ def build_parser():
     p.add_argument("--wait", type=float, default=0.0, help="real only: seconds to poll for 10d6:10d6")
     p.add_argument("--mock-loader-sha256", help=argparse.SUPPRESS)
     p.set_defaults(f=cmd_canary)
+
+    p = sub.add_parser("measure", help="G8a: on 0xd480000+0x4000 (the G6 block) send the proof pattern but stop "
+                                       "part-way and time the loader's status 3 (nothing is written); restores the "
+                                       "witnessed original if anything unexpected happens. No address options.")
+    p.add_argument("--loader", required=True, help="leopard adfus_u.bin (checked by sha256)")
+    p.add_argument("--loader-patch", choices=sorted(C.LOADER_PATCHES), help="required: dt-emmc")
+    p.add_argument("--out", required=True, help="new file for the original block (mode 600) + manifest + result")
+    p.add_argument("--max-retries", type=int, default=8, help="extra reads per witnessed block read (0..16)")
+    p.add_argument("--real", action="store_true", help="use real USB (10d6:10d6 only). Default: mock")
+    p.add_argument("--i-have-user-approval-for-G8a", dest="i_have_user_approval_for_G8a", action="store_true",
+                   help="PLAN step G8a (receive-timeout measurement) approved by the owner")
+    p.add_argument("--wait", type=float, default=0.0, help="real only: seconds to poll for 10d6:10d6")
+    p.add_argument("--mock-loader-sha256", help=argparse.SUPPRESS)
+    p.set_defaults(f=cmd_measure)
+
+    p = sub.add_parser("restore", help="G8 rehearsal: write fw0_sys back from the G5 backup, block by block, "
+                                       "paced, only where the card already holds the backup's bytes; verify each "
+                                       "block (witnessed); 'af' sub=1.")
+    p.add_argument("--loader", required=True, help="leopard adfus_u.bin (checked by sha256)")
+    p.add_argument("--loader-patch", choices=sorted(C.LOADER_PATCHES), help="required: dt-emmc")
+    p.add_argument("--source", required=True, help="the G5 dump (0x0..0x480000); fw0_sys is checked by sha256")
+    p.add_argument("--out", required=True, help="new file for the result (JSON, mode 600)")
+    p.add_argument("--limit-blocks", type=int, help="only the first N blocks of the order (trial runs)")
+    p.add_argument("--max-retries", type=int, default=8, help="extra reads per witnessed block read (0..16)")
+    p.add_argument("--real", action="store_true", help="use real USB (10d6:10d6 only). Default: mock")
+    p.add_argument("--i-have-user-approval-for-G8", dest="i_have_user_approval_for_G8", action="store_true",
+                   help="PLAN step G8 (fw0_sys rehearsal write) approved by the owner")
+    p.add_argument("--wait", type=float, default=0.0, help="real only: seconds to poll for 10d6:10d6")
+    p.add_argument("--mock-loader-sha256", help=argparse.SUPPRESS)
+    p.add_argument("--mock-budget-ms", type=float, help=argparse.SUPPRESS)
+    p.set_defaults(f=cmd_restore)
+
+    p = sub.add_parser("patch", help="G10: write the patched fw0_sys blocks (--direction apply) or the backup's bytes "
+                                     "back (--direction revert), only the pinned blocks, paced, verified (witnessed); "
+                                     "a failed run puts touched blocks back; 'af' sub=1.")
+    p.add_argument("--direction", required=True, choices=["apply", "revert"])
+    p.add_argument("--loader", required=True, help="leopard adfus_u.bin (checked by sha256)")
+    p.add_argument("--loader-patch", choices=sorted(C.LOADER_PATCHES), help="required: dt-emmc")
+    p.add_argument("--source", required=True, help="the G5 dump (0x0..0x480000); fw0_sys is checked by sha256")
+    p.add_argument("--image", required=True, help="the patched fw0_sys image (checked by sha256)")
+    p.add_argument("--out", required=True, help="new file for the result (JSON, mode 600)")
+    p.add_argument("--max-retries", type=int, default=8, help="extra reads per witnessed block read (0..16)")
+    p.add_argument("--real", action="store_true", help="use real USB (10d6:10d6 only). Default: mock")
+    p.add_argument("--i-have-user-approval-for-G10", dest="i_have_user_approval_for_G10", action="store_true",
+                   help="PLAN step G10 (patched fw0_sys write, or its revert) approved by the owner")
+    p.add_argument("--wait", type=float, default=0.0, help="real only: seconds to poll for 10d6:10d6")
+    p.add_argument("--mock-loader-sha256", help=argparse.SUPPRESS)
+    p.add_argument("--mock-budget-ms", type=float, help=argparse.SUPPRESS)
+    p.set_defaults(f=cmd_patch)
     return ap
 
 

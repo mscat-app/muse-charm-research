@@ -12,7 +12,7 @@ ATS3085S, board A5S27GLY).
 > write-back path exist.
 
 **Status (2026-12-11): none of this has been executed.** Nothing has been written to the watch. Every
-step that writes to the watch, sends it an AT command or switches it to another mode needs the user's
+step that writes to the watch, sends it an AT command or switches it to another mode needs the owner's
 explicit go-ahead at that moment. Approval of an earlier step does not carry over. Steps marked
 **UNPROVEN** depend on behaviour that nobody has seen on this unit.
 
@@ -28,7 +28,7 @@ explicit go-ahead at that moment. Approval of an earlier step does not carry ove
 
 ## 1. Before anything is written
 
-All of these are read-only or local. Each one that touches the watch still needs the user's go-ahead.
+All of these are read-only or local. Each one that touches the watch still needs the owner's go-ahead.
 
 1. **Gating probe** (`../README.md`, "Gating probe"). If WearPro does not implement
    `mas_websocket_*`, stop here: the patch would be useless.
@@ -60,7 +60,7 @@ All of these are read-only or local. Each one that touches the watch still needs
      front end accepts it.
    * Before the first patched write, re-applying the **stock-content rollback package** (same
      version as the running firmware) shows whether this front end accepts an equal version and a
-     4-partition package. That test writes to the watch, so it needs the user's go-ahead. Content
+     4-partition package. That test writes to the watch, so it needs the owner's go-ahead. Content
      is stock, so the only risk is class E.
 6. **Recovery readiness for class D** (from the design doc, section 4): an ADFU entry procedure that
    works on this unit while its app crash-loops (button combination, test pad, USB condition: all
@@ -77,7 +77,7 @@ All of these are read-only or local. Each one that touches the watch still needs
 
 | path | what it needs | notes |
 |---|---|---|
-| WearPro mock OTA (`checkUpdate` answered locally) | documented only for rooted Android; the user has an iPhone | **UNPROVEN** for this setup |
+| WearPro mock OTA (`checkUpdate` answered locally) | documented only for rooted Android; the test phone is an iPhone | **UNPROVEN** for this setup |
 | USB drop: `/1:/ota.bin`, then reboot | USB mass storage; whether the sdcard OTA backend triggers on the file alone, or also needs `/1:/ota_setting.txt`, is not settled | most self-contained; **UNPROVEN** trigger |
 | ADFU full flash | assembled `.fw`, nvram plan | erases partitions that are not in the OTA. **Recovery only, never to apply the patch** |
 
@@ -143,7 +143,7 @@ Never let the first contact with the patched module happen at boot.
 
 ## 6. Last resort: ADFU (UNPROVEN entry, destructive)
 
-Only with the user's explicit go-ahead, and only after section 1.3 and 1.6 are in place:
+Only with the owner's explicit go-ahead, and only after section 1.3 and 1.6 are in place:
 
 1. Enter ADFU: `AT+WRX=adfu` / `reboot adfu` need a working app, so for a crash-looping unit this
    needs the physical entry method from section 1.6.

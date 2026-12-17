@@ -71,19 +71,19 @@ css = "\n".join(f"  .{k} {{ position: absolute; {v} }}" for k, v in rules.items(
 A = "/assets/muse/"
 
 UX = f"""<template>
-  <div class="root" on:click="onTap" on:keydown="onKey" on:wheel="onWheel">
-    <text class="clock" :show="!aod">{{{{clock}}}}</text>
+  <div class="root" on:click="onTap" on:keydown="onKey" on:wheel="onWheel" on:longpress="onLong" on:swipe="onSwipe">
+    <text class="clock" :show="!aod" on:click="onClockTap">{{{{clock}}}}</text>
     <text class="aodclock" :show="aod">{{{{clock}}}}</text>
     <text class="mood" :show="!aod">{{{{mood}}}}</text>
     <image class="aodmuse" src="{A}aod_muse.png" :show="aod" :transform="aodT" />
     <div class="walk" :show="pose !== 'close' && !aod" :transform="walkT" transform.transition="{{duration: 2.6}}">
-    <div class="stage" :transform="rollT" transform.transition="{{duration: 2.2}}">
+    <div class="stage" :transform="rollT" transform.transition="{{duration: 2.2, curve: 'ease-in-out'}}">
       <div class="hop" :transform="hopT" transform.transition="{{duration: 0.18}}">
         <image class="ring" src="{A}ring.png" :show="ringO > 0"
                :transform="ringT" transform.transition="{{duration: 0.7}}" />
-        <div class="breath" :transform="breathT" transform.transition="{{duration: 1.8}}">
+        <div class="breath" :transform="breathT" transform.transition="{{duration: 1.8, curve: 'ease-in-out'}}">
           <image class="body" :src="'{A}body_' + (pose === 'close' ? 'idle' : pose) + '.png'" />
-          <div class="faceidle" :show="pose === 'idle' || pose === 'walka' || pose === 'walkb'">
+          <div class="faceidle" :show="pose === 'idle'">
             <image class="part" :src="'{A}idle_eyes_' + eyes + '.png'"
                    :transform="headT" transform.transition="{{duration: 0.6}}" />
             <image class="part" :src="'{A}idle_mouth_' + mouth + '.png'"
@@ -125,6 +125,15 @@ UX = f"""<template>
     <div class="bubble" if="bubble">
       <text class="say">{{{{say}}}}</text>
     </div>
+    <text class="vmini" if="volMini">{{{{volLabel}}}}  {{{{volBar}}}}</text>
+    <div class="volbox" if="volOn" on:click="onPanel">
+      <text class="vbtn" on:click="onVolDown">－</text>
+      <text class="vlabel">{{{{volLabel}}}}</text>
+      <text class="vbtnr" on:click="onVolUp">＋</text>
+      <text class="vbar">{{{{volBar}}}}</text>
+      <text class="vmur" on:click="onMur">{{{{murLabel}}}}</text>
+      <text class="vkeep" on:click="onKeep">{{{{keepLabel}}}}</text>
+    </div>
   </div>
 </template>
 
@@ -139,6 +148,18 @@ UX = f"""<template>
   .bubble {{ position: absolute; left: 14px; top: 14px; width: {SCREEN_W - 28}px; height: 150px;
             background-color: #1c2333; border-radius: 26px; padding: 14px; }}
   .say {{ width: {SCREEN_W - 56}px; font-size: 26px; color: #ffffff; text-align: center; }}
+  .vmini {{ position: absolute; left: 14px; top: 170px; width: {SCREEN_W - 28}px; height: 32px;
+           font-size: 18px; color: #8f9bb8; text-align: center; }}
+  .volbox {{ position: absolute; left: 24px; top: 168px; width: 320px; height: 262px;
+            background-color: #1c2333; border-radius: 28px; }}
+  .vbtn {{ position: absolute; left: 8px; top: 8px; width: 76px; height: 76px; font-size: 52px; color: #ffffff; text-align: center; }}
+  .vbtnr {{ position: absolute; left: 236px; top: 8px; width: 76px; height: 76px; font-size: 52px; color: #ffffff; text-align: center; }}
+  .vlabel {{ position: absolute; left: 84px; top: 26px; width: 152px; height: 40px; font-size: 26px; color: #f4efe6; text-align: center; }}
+  .vbar {{ position: absolute; left: 10px; top: 88px; width: 300px; height: 30px; font-size: 18px; color: #8f9bb8; text-align: center; }}
+  .vmur {{ position: absolute; left: 30px; top: 126px; width: 260px; height: 56px; font-size: 28px; color: #ffffff;
+          text-align: center; background-color: #2c3650; border-radius: 28px; }}
+  .vkeep {{ position: absolute; left: 30px; top: 194px; width: 260px; height: 56px; font-size: 28px; color: #ffffff;
+           text-align: center; background-color: #2c3650; border-radius: 28px; }}
   image {{ transparent: true; }}
   .walk, .stage, .hop, .breath, .faceidle, .facework, .closeup, .faceclose {{ transparent: true; }}
 {css}
@@ -161,8 +182,17 @@ IP = os.path.join(ROOT, "logic/inwatch.local.json")  # only for the patched firm
 if os.path.exists(IP) and json.load(open(IP)).get("enabled"):
     BUNDLE = open(os.path.join(ROOT, "inwatch/js/dist/musedirect.iife.js")).read()
     LIFE = LIFE.replace("const INWATCH = false // filled by gen_ux", "const INWATCH = true")
-    LIFE = LIFE.replace("/* MUSEDIRECT BUNDLE */", BUNDLE)
-    print("in-watch Muse: museDirect bundled (%d bytes)" % len(BUNDLE))
+    NR = json.load(open(IP)).get("noiseRelay", "")
+    if NR:
+        LIFE = LIFE.replace("const NOISE_RELAY = '' // filled by gen_ux", "const NOISE_RELAY = " + json.dumps(NR))
+        print("in-watch Muse: Noise WebSocket via the LAN relay")
+    if json.load(open(IP)).get("phone"):
+        # route A: Muse runs on the phone (assets/server.jsc); the watch app carries no museDirect
+        LIFE = LIFE.replace("const PHONE = false // filled by gen_ux", "const PHONE = true")
+        print("Muse on the phone: museDirect NOT bundled into the watch app")
+    else:
+        LIFE = LIFE.replace("/* MUSEDIRECT BUNDLE */", BUNDLE)
+        print("in-watch Muse: museDirect bundled (%d bytes)" % len(BUNDLE))
 UX = UX.replace("{LIFE}", LIFE)
 
 with open(os.path.join(ROOT, "src/main/index.ux"), "w") as f:

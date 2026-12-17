@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // HTTP and WebSocket plumbing with the SDK's rules for token-carrying requests
 // (linux/src/musegadget/muse_api.py, server_hosts.py, link_client.py):
 //   - redirects are followed only within the origin (scheme, host, port), at

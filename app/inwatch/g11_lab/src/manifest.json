@@ -1,0 +1,9 @@
+{
+  "package": "com.museling.g11lab",
+  "name": "G11 Lab",
+  "versionName": "0.1.0",
+  "versionCode": 1,
+  "features": [],
+  "router": { "entry": "main", "pages": { "main": { "component": "index" } } },
+  "config": { "designWidth": 368 }
+}

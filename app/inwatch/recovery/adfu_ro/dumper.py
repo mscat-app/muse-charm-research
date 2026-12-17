@@ -4,7 +4,7 @@ Why: the loader's `rs` discards the card driver's return value (0x2ff74f18) and 
 buffer (0x2ff7e510) as it is, so a failed read silently repeats the previous buffer content. Reading every
 block twice is not enough on its own: two failed reads in a row return the same stale bytes.
 
-Model (PROVEN in static2/loader_af.md section 6): the bytes received for an `rs` chunk ARE the buffer
+Model (PROVEN in private notes section 6): the bytes received for an `rs` chunk ARE the buffer
 content after that read. So the host always knows what the buffer held before the next read. A failed read
 (per sector) leaves the old content in place. Therefore a received sector that DIFFERS from what the buffer
 held before the read cannot be stale: it is "witnessed".

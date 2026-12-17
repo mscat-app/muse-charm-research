@@ -105,12 +105,12 @@ _APPROVAL_KEY = object()
 
 
 class RealDeviceApproval:
-    """Proof that the CLI saw --real and an exact approval flag for one plan step (G3/G4/G5/G4R/G6)."""
+    """Proof that the CLI saw --real and an exact approval flag for one plan step (G3/G4/G5/G4R/G6/G8A/G8/G10)."""
 
     def __init__(self, step, key):
         if key is not _APPROVAL_KEY:
             raise PermissionError("RealDeviceApproval can only be created by safety.approve_real()")
-        if step not in ("G3", "G4", "G5", "G4R", "G6"):
+        if step not in ("G3", "G4", "G5", "G4R", "G6", "G8A", "G8", "G10"):
             raise PermissionError("unknown approval step %r" % (step,))
         self.step = step
 
@@ -132,7 +132,7 @@ class UsbTransport(Transport):
         if g4r != (romstub_policy is not None) or (g4r and guard_stage != "rom"):
             raise PermissionError("step G4R needs the romstub policy in the ROM stage; other steps may not use it")
         # G6 (write-path canary) and only G6 uses the g6 guard profile with its write policy
-        g6 = approval.step == "G6"
+        g6 = approval.step in ("G6", "G8A", "G8", "G10")   # every step that writes uses the g6 guard profile
         if g6 != (write_policy is not None) or (g6 and guard_stage != "rom"):
             raise PermissionError("step G6 needs the canary write policy from the ROM stage on; other steps may "
                                   "not use it")

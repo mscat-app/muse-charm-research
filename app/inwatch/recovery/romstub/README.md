@@ -1,6 +1,6 @@
 # romstub: read the boot eMMC with the boot ROM alone (no vendor loader)
 
-Fallback for PLAN_en.md 1.4b. If the leopard loader `adfus_u.bin` misbehaves, the boot ROM's own
+Fallback for a private note 1.4b. If the leopard loader `adfus_u.bin` misbehaves, the boot ROM's own
 ADFU commands are enough to read the eMMC: upload this ~0.6 KB stub to SRAM, start it with the
 ROM's run command, read the result back with the ROM's RAM-read command. The stub only calls the
 ROM API `p_brom_card_read` (slot `[0x188+0xc]`, the same slot DT's mbrec uses), so it cannot write
@@ -10,7 +10,7 @@ storage.
 the watch. There is deliberately no real-USB backend in this folder. The real-USB path is
 `python -m adfu_ro romread` (step G4R, `../adfu_ro/romread.py`): it reuses `host_session.RomStubReader`
 over adfu_ro's guarded transport, pins this build's sha256 and needs `--real` plus
-`--i-have-user-approval-for-G4R`. Running it is a PLAN section 2 step that needs the user's go-ahead.
+`--i-have-user-approval-for-G4R`. Running it is a PLAN section 2 step that needs the owner's go-ahead.
 
 ## Files
 
@@ -67,10 +67,10 @@ python3 -I host_session.py plan --lba 0x80 --count 0x60
 ```
 
 `emu_romstub.py --brom PATH` takes the converted public `brom.hex`; by default it looks in
-`research_private/recovery_2026-12-11/adfu/brom.bin` relative to the project root. Nothing is copied
+`private_notes/brom.bin` relative to the project root. Nothing is copied
 into this folder.
 
-## Open points (see static2/rom_stub.md)
+## Open points (see private notes)
 
 * Mask ROM identity with the public `brom.hex` is INFERRED; PING checks it on the device first.
 * Card state: the stub assumes the card was initialised by the ROM's card boot and is still in
@@ -85,13 +85,13 @@ into this folder.
 ## 日本語
 
 ### これは何か
-ベンダーのローダー `adfus_u.bin` を使わずに、ブート ROM の ADFU 機能だけで eMMC を読み出すための小さなスタブ（約 0.6 KB）です。PLAN_en.md 1.4b の予備手段です。
+ベンダーのローダー `adfus_u.bin` を使わずに、ブート ROM の ADFU 機能だけで eMMC を読み出すための小さなスタブ（約 0.6 KB）です。a private note 1.4b の予備手段です。
 スタブが呼ぶのは ROM の `p_brom_card_read`（`[0x188+0xc]`。DT の mbrec と同じ API）だけなので、ストレージへの書き込みはできません。
 
 ### 状態
 **オフラインのみ。** 公開されている leopard の `brom.hex` を unicorn で動かして検証しただけで、実機では一度も動かしていません。
 このフォルダには実機用の USB 接続コードを入れていません。実機用の経路は `python -m adfu_ro romread`（手順 G4R）で、
-`--real` と `--i-have-user-approval-for-G4R` が必要です。実機で使うのは PLAN 2 章の手順で、ユーザーの明示的な許可が必要です。
+`--real` と `--i-have-user-approval-for-G4R` が必要です。実機で使うのは PLAN 2 章の手順で、所有者の明示的な許可が必要です。
 
 ### 手順（ROM のコマンドだけを使う）
 1. `0xCD/0x13` でスタブを `0x2ff72000` に書き込み、`0xCD/0x93` で読み戻して照合する。

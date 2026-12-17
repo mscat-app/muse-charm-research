@@ -71,8 +71,23 @@ export const NATIVE_NAMES = {
 
 function pick(mod, names) {
   if (!mod) return null;
-  for (const n of names) if (typeof mod[n] === "function") return mod[n].bind(mod);
+  // Called as a method, not through .bind/.call: the watch's native functions are callable but do not
+  // inherit Function.prototype ("not a function" from fn.bind on the watch, 2026-12-12).
+  for (const n of names) if (typeof mod[n] === "function") return (...args) => mod[n](...args);
   return null;
+}
+
+/**
+ * `require('@system.test')` on the watch returns the module namespace `{default: obj}` (the firmware's
+ * loader adds a single "default" export; seen on the patched watch in G11 and in the emulator). Returns
+ * `obj` for such a wrapper and the value itself otherwise.
+ */
+export function unwrapNativeModule(m) {
+  if (!m || (typeof m !== "object" && typeof m !== "function")) return m;
+  const d = m.default;
+  if (d && (typeof d === "object" || typeof d === "function") && typeof m.open !== "function" &&
+      typeof m.x25519 !== "function" && typeof m.random !== "function") return d;
+  return m;
 }
 
 /** The native TRNG function of a module, if it has one: function(n) -> ArrayBuffer. */

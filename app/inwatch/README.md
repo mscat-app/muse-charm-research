@@ -201,7 +201,7 @@ The app should show these states:
   (actions-adfu) cannot read flash back, so there is no way yet to back these up.
 * **OTA front-end acceptance.** It is unknown whether the watch's updater accepts this package
   (or the rollback package): 4 partitions, an unchanged version string, and a WearPro mock OTA that
-  is documented only for rooted Android (the user has an iPhone) or a USB-drop `/1:/ota.bin`.
+  is documented only for rooted Android (the test phone is an iPhone) or a USB-drop `/1:/ota.bin`.
 * **fw0_rec's TEMP handling.** The inner AOTA that recovery expands grows by 0x2400 bytes
   (0x2ee400 -> 0x2f0800; stock was already 0x400 over the fw0_sys size, the patch is 0x2800 over).
   Recovery code is not in the OTA, so a size limit there cannot be checked.
@@ -228,7 +228,7 @@ answered data `{U\x06resultU\x00}` (UBJSON `{"result":0}`), and `_send` answered
 (no open socket). Each call took 100-200 ms. Right after connect, the watch log shows `mas.msg: not find receive`
 on the MAS thread: the phone pushed a socket event back and no receiver was registered (the probe does
 not register one; MasWebsocketClient does). `start_js_plugin` answered `msg:""`, which differs from the
-control. Logs: `backup/probe_20261211_1702/` (personal, not exported).
+control. Logs: a private log (personal, not exported).
 
 **Stage 2 (same day): reach test, not decidable without native code.** `probe_rpc` (stage-2 version; stage 1 is
 kept as `probe_rpc/stage1_index.ux`) asked for `ws://<Mac>:8767/...` with `socket_id '<pkg>/wsa'` and a
@@ -238,7 +238,7 @@ the Mac. The phone's push after connect went to an **empty** receiver name. So t
 `@system.rpc`'s `{appId, params:"<json>"}` wrapper. The end-to-end socket test therefore needs the native
 caller (patched firmware, staged lab app per `fwpatch/RECOVERY.md`).
 
-This is a zero-flash test. It needs the user's explicit go-ahead to install a small test app
+This is a zero-flash test. It needs the owner's explicit go-ahead to install a small test app
 through the normal app path on **stock** firmware. It decides whether the native-socket design can
 work at all.
 
@@ -271,10 +271,10 @@ work at all.
 | observation | meaning | next step |
 |---|---|---|
 | the `mas_websocket_*` names fail **exactly like** the bogus control (same error, same timing) | WearPro does not register them | **do not flash** this patch; go to the phone `server.jsc` byte-bridge fallback (probe `start_js_plugin` the same way) |
-| the `mas_websocket_*` names get a reply or a *different* error (for example a fast application-level error) while the control times out | the services exist (our `{appId, params}` shape is not the native `{url, header, max_message_size, socket_id}`, so a reply does not mean a socket opened) | proceed to recovery readiness, then ask the user about flashing |
+| the `mas_websocket_*` names get a reply or a *different* error (for example a fast application-level error) while the control times out | the services exist (our `{appId, params}` shape is not the native `{url, header, max_message_size, socket_id}`, so a reply does not mean a socket opened) | proceed to recovery readiness, then ask the owner about flashing |
 | everything, the control included, behaves the same and it is unclear | inconclusive | static analysis of the WearPro app, or a second probe with other payloads; still no flashing |
 
-Order before any flash, each step only with the user's explicit confirmation:
+Order before any flash, each step only with the owner's explicit confirmation:
 
 1. The gating probe says the services exist.
 2. Recovery readiness (`fwpatch/RECOVERY.md` section 1):

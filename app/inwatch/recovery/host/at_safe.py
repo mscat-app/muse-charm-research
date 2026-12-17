@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The ONLY AT sender for the recovery work (PLAN_en.md section 1 item 6c).
+"""The ONLY AT sender for the recovery work (a private note section 1 item 6c).
 
 It can emit exactly five frames, chosen by their full exact string:
 
@@ -103,7 +103,7 @@ def gate_g3(approved: bool, state_dir: Path, *, require_real_source: bool,
             check: Callable = adfu_wait.check_waiter) -> str:
     """Approval flag + armed waiter, or Refused."""
     if not approved:
-        raise Refused("AT+WRX=adfu needs %s (user go-ahead for step G3)" % G3_FLAG)
+        raise Refused("AT+WRX=adfu needs %s (owner go-ahead for step G3)" % G3_FLAG)
     ok, reason = check(state_dir, require_real_source=require_real_source)
     if not ok:
         raise Refused("AT+WRX=adfu needs an armed adfu_wait.py first: %s" % reason)

@@ -109,6 +109,21 @@ the stock TEMP-only package is what would prove it.
   静的には妨げる条件は見当たらないが推定にとどまる。確認はリハーサル（stock 版 TEMP 単独、計画 G8）で行う。
   このビルドはウォッチ・USB・シリアルには一切触れない。
 
+## Optional pinned features (added 2026-12-17)
+
+`fwpatch.py build --feature NAME` (repeatable) adds a pinned in-place patch inside the stock range; the default build
+is unchanged (build.sh output and validator report are byte-identical to 2026-12-12). The validator keeps its own
+table and accepts these bytes only with `--expect-feature NAME`; it then also checks the stock and patched
+instruction text with capstone, that the site is not inside an IT block, and the instruction that follows.
+
+| feature | change | why |
+|---|---|---|
+| `alwayson` | 5 halfwords: 0x10087bea, 0x10024bb0, 0x100e6226 `ldrb rX,[..]` -> `movs rX,#0`; 0x100285ee `beq` -> `b`; 0x100283d6 `bne` -> `b` | Settings "screen timeout = always" (0xff) is no longer replaced by 15 s while the charger is connected |
+| `heap900k` | literal 0x1015adb0 768000 -> 921600 (JS_SetMemoryLimit, only user 0x1015ac1c) | experimental; the pools are shared with textures |
+
+The candidates and their checks are kept in private notes; no patched firmware image is published.
+Nothing is written to a watch.
+
 ## What the patch changes
 
 | layer | change |
@@ -286,7 +301,7 @@ Proven offline:
   command. If the MPU were never enabled, the default memory map would make the code region
   executable anyway.
 
-Not proven (needs the real watch, and the user's go-ahead):
+Not proven (needs the real watch, and the owner's go-ahead):
 
 * The emulated firmware contracts (JsValue ABI, Signal executor signature, slot guard layout,
   MasWebsocketClient vtable semantics) are reverse-engineered, not executed on hardware.
@@ -311,4 +326,5 @@ and ADFU as the last resort. Keep `firmware/ota_C191_D2_V1_77_1.bin` untouched.
 
 The code in this folder was written for this project: CC0-1.0 / public domain. `src/gxws.c` is the
 previous bindings run's file plus a `GXWS_WITH_CRYPTO` hook. The container format follows Actions'
-Apache-2.0 `build_ota_image.py`, read but not copied. No vendor bytes are stored in this folder.
+Apache-2.0 `build_ota_image.py`, read but not copied. Apart from short verification fingerprints (8-byte function prefixes and a few literal words in
+`tools/verify_addrs.py`, and the 2-byte stock halfwords that `--feature` checks), no vendor bytes are stored in this folder.

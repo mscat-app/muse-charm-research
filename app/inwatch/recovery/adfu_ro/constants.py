@@ -1,4 +1,4 @@
-"""Fixed facts the tool relies on. Sources: recovery PLAN section 0 and static2/loader_af.md.
+"""Fixed facts the tool relies on. Sources: recovery PLAN section 0 and private notes.
 
 Nothing here is vendor binary data: only addresses, sizes, hashes and the partition table layout.
 """
@@ -7,12 +7,12 @@ Nothing here is vendor binary data: only addresses, sizes, hashes and the partit
 VID = 0x10D6
 PID_ROM_ADFU = 0x10D6            # boot ROM download mode (public BROM 0x5d04). The ONLY accepted device.
 EP_OUT = 0x02                    # as used by actions-adfu for both stages (loader rx 0x40050010/FIFO 0x88, tx
-EP_IN = 0x81                     # 0x4005000c/FIFO 0x84; mapping INFERRED, static2/loader_af.md section 12)
+EP_IN = 0x81                     # 0x4005000c/FIFO 0x84; mapping INFERRED, private notes section 12)
 
 # ---------------------------------------------------------------- loader
 LEOPARD_LOADER_SHA256 = "c17c6f67cd5b6a86ed2e5e96dbebe60384d185aa77e6447ddc47339a467580c5"
 
-# In-memory patch of the leopard loader for DT's eMMC wiring (static3/loader_card_init.md, 2026-12-12).
+# In-memory patch of the leopard loader for DT's eMMC wiring (private notes, 2026-12-12).
 # The card init 0x2ff72c40 only tries pin groups 0..2 (gpio8-13 / 18-25 / 57-63); DT's eMMC is on SD0 at
 # GPIO0-3,6,7 = the loader's own group 3 (0x2ff727a4: GPIO1 0x300a CLK, GPIO0/2/3/6/7 0x180a), never reached.
 # Patch: try group 3 only (r4 = 3, loop ends at 4) and leave GPIO64 alone (two calls NOPed; the SDK board
@@ -72,6 +72,7 @@ ROMSTUB_STATUS_RUNNING = 0xFFFFFFFF
 # ---------------------------------------------------------------- ROM / loader protocol
 ROM_CHUNK = 4096                 # actions-adfu: 32 KB transfers stalled on macOS
 LOADER_STATUS_OK = 0x000000AA    # 4 bytes AA 00 00 00 (loader 0x2ff74a64)
+LOADER_STATUS_SHORT_RECEIVE = 0x030000AA   # AA 00 00 03: write data phase cut short, chunk not written
 LOADER_CHANNEL = 8
 RS_MAX = 0x4000                  # loader rs chunk (0x2ff74efc); one driver read per rs command
 SECTOR = 512                     # card read uses addr>>9 (0x2ff72e2e)
@@ -90,7 +91,7 @@ FAT_WINDOW_START = 0xD500000     # end of runtimelog; reads beyond need a separa
 DEFAULT_DECOY_SEEDS = (0x8000, 0xD4000, 0x100000, 0x180000, 0x200000, 0x280000, 0x300000)
 
 # ---------------------------------------------------------------- step G6: write-path canary (canary.py)
-# Static basis: research_private/recovery_2026-12-11/static3/g6_write_path.md. ONE fixed block in the middle of
+# Static basis: private_notes ONE fixed block in the middle of
 # runtimelog (0xd400000+0x100000, a runtime log area, last partition before the FAT window). The canary reads it
 # (witnessed), saves it, writes the SAME bytes back to the SAME address and verifies by witnessed read-back.
 G6_TARGET = (0xD480000, 0x4000)              # (byte address, length): the only write a G6 session may send
@@ -103,6 +104,37 @@ G6_SETTLE_S = 1.0                            # wait after a write status before 
                                              # poll after CMD12 in the driver, 0x2ff72f18)
 G6_WRITE_STATUS_TIMEOUT_MS = 15000           # driver worst case: DMA 1 s + transfer 1 s + CMD12 5 s
 LOADER_DISPATCH_TABLE_OFF = 0xC44            # 16 two-letter command codes in the loader (0x2ff70c44)
+
+# ---------------------------------------------------------------- steps G8a / G8 (2026-12-12, canary.py + restore.py)
+# Basis: private_notes The loader receives a write's data
+# in 4 KiB sub-chunks with a CUMULATIVE idle budget per sub-chunk (about 0.2-0.5 s, timer rate inferred); when it
+# runs out the loader sends status 3 and parses the host's later bytes as commands.
+LOADER_RX_SUBCHUNK = 0x1000                  # usb_recv sub-chunk (ctx[0xc] = 0x1000, 0x2ff7c3b8)
+# G8a: measure that budget on the G6 canary block with the G6b proof pattern (no command codes). The host stops
+# sending part-way through the first 0x4000 chunk and times the status 3; a short receive writes nothing.
+G8A_STOP_POINTS = (64, LOADER_RX_SUBCHUNK + 64, 2 * LOADER_RX_SUBCHUNK + 64)
+G8A_REPEATS = 2
+G8A_MAX_WAIT_S = 30.0                        # no status 3 within this: the loader waits indefinitely
+# G8: write fw0_sys back from the backup, one 0x4000 block per write, pinned to the backup's bytes.
+G8_REGION = (0xD2000, 0x2EE000)              # fw0_sys (DT_PARTITIONS)
+G8_BLOCK = 0x4000
+G8_TARGETS = tuple((a, min(G8_BLOCK, G8_REGION[0] + G8_REGION[1] - a))
+                   for a in range(G8_REGION[0], G8_REGION[0] + G8_REGION[1], G8_BLOCK))
+G8_SOURCE_SHA256 = "d6688c3c2b7938ba8e5b623c6243848666a256d23a9772d836a9629724844110"   # fw0_sys of the G5 dump
+                                             # (= stock 1.77.1 app.bin padded with 0xFF; checked in G5)
+G8_IDLE_BUDGET_MS = 533.0                    # G8a on the real watch (2026-12-12): status 3 after 533.2..533.6 ms
+                                             # idle in all 6 trials (stops at +64 / +0x1040 / +0x2040); the host's
+                                             # normal gap was <= 0.025 ms, idle per 4 KiB piece <= 0.101 ms
+G8_PACER_FRACTION = 0.25                     # host limits = this fraction of the measured budget
+G8_XFER_TIMEOUT_MS = 1000                    # one 64-byte transfer taking longer is treated as a stall
+G8_MAX_REWRITES = 2
+# ---------------------------------------------------------------- step G10 (patchwrite.py)
+# The patched fw0_sys image (fwpatch app.bin bf90e009..., padded with 0xFF to G8_REGION[1]). It differs from the
+# backup (G8_SOURCE_SHA256) in exactly these blocks, listed in APPLY order: the appended blob (unreachable on its
+# own), the version string, the ACTH header sums, and last the system.test require pointer (the only thing that
+# makes the blob reachable). REVERT uses the reverse order.
+G10_IMAGE_SHA256 = "60fe8e5a4cfada71ee6d70ff69e17f25f5dfee86458848fd92cc69bed63df416"
+G10_BLOCKS = (0x3AE000, 0x3B2000, 0x34E000, 0xD2000, 0x33E000)
 
 # ---------------------------------------------------------------- verification
 ACPT_OFFSET = 0x10000

@@ -41,7 +41,7 @@ import layout as L  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 
-# ---- public leopard BROM addresses (evidence: static2/rom_stub.md) ----
+# ---- public leopard BROM addresses (evidence: private notes) ----
 ROM_CBW_PARSE = 0x0B90       # bulk-out handler: CBW signature + bytes 4..15
 ROM_LOOP_TEST = 0x19D6       # ldrb r0,[r5,#9] ; cmp #0xff
 ROM_LOOP_FEED = 0x19C8       # bl 0x3280 (WD_CTL = 0x1d)
@@ -60,7 +60,7 @@ EP_STAT = 0x4005000F
 
 def default_brom():
     # muse-app/inwatch/recovery/romstub -> project root is four levels up
-    return HERE.parents[3] / "research_private" / "recovery_2026-12-11" / "adfu" / "brom.bin"
+    return HERE.parents[3] / "private_notes" / "brom.bin"
 
 
 def default_stub():

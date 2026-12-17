@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // One request sent to Muse, followed through its chat event stream.
 // A faithful JS port of the Muse Gadgets SDK's
 //   linux/src/musegadget/muse_turn.py  (MuseTurn, ReplayScope, transcript_text)

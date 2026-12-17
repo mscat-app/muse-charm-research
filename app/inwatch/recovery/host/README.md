@@ -2,8 +2,8 @@
 
 Host-side helpers for the ADFU recovery work on the DT Ultra 4 Pro (ATS3085S "leopard").
 **None of them has been run against the watch.** They were written and tested offline with
-fakes only. The plan is `research_private/recovery_2026-12-11/PLAN_en.md`: read it before
-using anything here. Running anything with `--real` is step G3 or later and needs the user's
+fakes only. The plan is `private_notes`: read it before
+using anything here. Running anything with `--real` is step G3 or later and needs the owner's
 explicit go-ahead.
 
 | file | what it does | touches the watch? |
@@ -145,7 +145,7 @@ The tests use stdlib unittest only and never touch hardware:
 
 ## 日本語
 
-DT Ultra 4 Pro の ADFU 復旧作業 (PLAN 1 章 6 項) のためのホスト側スクリプトです。**時計に対してはまだ一度も実行していません。** テストはすべてフェイクを使ってオフラインで行いました。`--real` を付けた実行は G3 以降の手順にあたり、ユーザーの明示的な許可が必要です。
+DT Ultra 4 Pro の ADFU 復旧作業 (PLAN 1 章 6 項) のためのホスト側スクリプトです。**時計に対してはまだ一度も実行していません。** テストはすべてフェイクを使ってオフラインで行いました。`--real` を付けた実行は G3 以降の手順にあたり、所有者の明示的な許可が必要です。
 
 * `adfu_wait.py`: 受け身の監視ツールです。`ioreg` を約 50 ms ごとに読み、ADFU `10d6:10d6` の出現と消滅、そのあと `10d6:b00a` / `b00b` が戻るか (通常起動) を時刻付きで JSON に記録します。デバイスは開かず読むだけなので、いつ実行しても安全です。実行中はロックファイルとハートビートファイルを書きます。
 * `at_safe.py`: 復旧作業で使う**唯一の** AT 送信ツールです。送れるのは `AT+WRX=always` / `mass` / `realUpan` / `saveMenu` / `adfu` の 5 つの文字列だけで、完全一致しか受け付けません。前方一致、空白、大文字小文字の違い、`,`、Unicode の似た文字はすべて拒否します。既定はドライランで、`--real` を付けたときだけポートを開きます。

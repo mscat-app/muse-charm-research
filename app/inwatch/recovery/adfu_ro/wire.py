@@ -1,4 +1,4 @@
-"""Wire format, re-implemented from the actions-adfu description and static2/loader_af.md.
+"""Wire format, re-implemented from the actions-adfu description and private notes.
 
 Only a frozen whitelist of operations can be encoded:
 
@@ -434,9 +434,12 @@ class OutboundGuard:
         if self.write_policy is None:
             raise ForbiddenOpcode("outbound guard: loader opcode %r is not in the read-only whitelist %s"
                                   % (bytes(data[:2]), sorted(x.decode() for x in LOADER_OPS)))
-        if (address, length) not in C.G6_TARGETS or sub or extra:
-            raise ForbiddenOpcode("outbound guard: storage write 0x%x+0x%x (sub %d) is not on the G6 allow-list %s"
-                                  % (address, length, sub, ["0x%x+0x%x" % t for t in C.G6_TARGETS]))
+        targets = getattr(self.write_policy, "targets", C.G6_TARGETS)
+        if targets is not C.G6_TARGETS and targets is not C.G8_TARGETS:    # only the two fixed allow-lists
+            raise ForbiddenOpcode("outbound guard: the write policy names an unknown allow-list")
+        if (address, length) not in targets or sub or extra:
+            raise ForbiddenOpcode("outbound guard: storage write 0x%x+0x%x (sub %d) is not on the %s allow-list"
+                                  % (address, length, sub, "G6" if targets is C.G6_TARGETS else "G8"))
         n = self.write_policy.check_command(data)          # raises ForbiddenOpcode
         if n != length:
             raise ForbiddenOpcode("outbound guard: write policy announced %r data bytes, command says 0x%x"

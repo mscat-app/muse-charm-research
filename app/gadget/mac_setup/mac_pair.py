@@ -1,3 +1,6 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+# Modified: main() is adapted from the Muse Gadgets SDK (linux/src/musegadget/pair.py) for this project (see THIRD_PARTY_NOTICES.md).
 """One-time Muse pairing for a Mac, prototype, NOT tested against the Muse app.
 
 Same as linux/src/musegadget/pair.py:pair() but with the BlueZ BleServer

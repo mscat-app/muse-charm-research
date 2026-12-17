@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { httpJson, fetchVms, refreshDeviceToken, selectVm, isTestUrl, apiRoot, noiseBase, parseUrl } from "../../src/muse_api.js";
 import { pyJson, utf8Decode, utf8Encode, b64Encode } from "../../src/bytes.js";
+import { noiseUrl } from "../../src/link.js";
 
 const resolving = (code, data, seen = []) => (opts) => { seen.push(opts); return Promise.resolve({ code, headers: {}, data }); };
 const rejecting = (err, seen = []) => (opts) => { seen.push(opts); return Promise.reject(err); };
@@ -39,8 +40,8 @@ test("refresh: Bearer hatch_refresh:<raw> (never doubled), device_id + sdk_token
 });
 
 test("test overrides: only http/ws to loopback or private LAN; production hosts otherwise", () => {
-  for (const u of ["http://127.0.0.1:9", "ws://localhost:1", "http://192." + "168.1.20:8080", "ws://10.0.0.2", "http://172.20.1.1"]) assert.ok(isTestUrl(u), u);
-  for (const u of ["https://127.0.0.1", "wss://192." + "168.1.1", "http://api.muse.ai", "http://8.8.8.8", "http://172.32.0.1", "ftp://127.0.0.1"]) assert.ok(!isTestUrl(u), u);
+  for (const u of ["http://127.0.0.1:9", "ws://localhost:1", "http://127.0.0.20:8080", "ws://127.0.0.2", "http://127.0.0.1"]) assert.ok(isTestUrl(u), u);
+  for (const u of ["https://127.0.0.1", "wss://127.0.0.1", "http://api.muse.ai", "http://8.8.8.8", "http://172.32.0.1", "ftp://127.0.0.1"]) assert.ok(!isTestUrl(u), u);
   assert.equal(apiRoot("https://hatch-api.meta.ai"), "https://hatch-api.meta.ai");
   assert.equal(apiRoot("https://evil.example"), "https://api.muse.ai");
   assert.equal(noiseBase("evil.example"), "wss://hatch.metaaivm.com");
@@ -70,4 +71,12 @@ test("random: weak fallback is labelled, outputs differ; uuid4 format", async ()
   assert.notDeepEqual([...createRandom().randomBytes(32)], [...createRandom().randomBytes(32)]);
   assert.match(uuid4(r), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.equal(createRandom({ trng: () => null }).source, "fallback-weak", "a TRNG that returns null at probe time is not used");
+});
+
+test("noiseBase: the LAN relay (tools/noise_relay.py) wins; only ws:// to LAN/loopback is taken", () => {
+  assert.equal(noiseBase(null, {}, "ws://127.0.0.253:8771/abcdefghijklmnop/"), "ws://127.0.0.253:8771/abcdefghijklmnop");
+  assert.equal(noiseUrl(noiseBase(null, {}, "ws://127.0.0.253:8771/s3cr3t-path-xyz"), "vm 1"), "ws://127.0.0.253:8771/s3cr3t-path-xyz/v1/noise?vm_id=vm%201");
+  assert.equal(noiseBase(null, {}, null), "wss://hatch.metaaivm.com");
+  assert.throws(() => noiseBase(null, {}, "ws://evil.example.com:8771/x"), /LAN/);
+  assert.throws(() => noiseBase(null, {}, "wss://127.0.0.253:8771/x"), /LAN/);
 });

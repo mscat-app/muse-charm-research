@@ -142,6 +142,43 @@ test("museDirect picks the native provider from platform.gxws (patched system.te
   assert.equal(stock.rng, "fallback-weak");
 });
 
+test("loadNative returning the watch's module namespace {default: obj} (G11) is unwrapped", () => {
+  const sysTest = Object.assign({ version: "gxws-0.1", open() {}, poll() {} }, nodeNativeCrypto());
+  const mem = {};
+  const storage = { get: (k) => mem[k], set: (k, v) => { mem[k] = v; }, delete: (k) => { delete mem[k]; } };
+  const md = createMuseDirect({ platform: { loadNative: () => ({ default: sysTest }), storage, log: () => {} } });
+  const s = md.status();
+  assert.equal(s.crypto, "native+js");
+  assert.equal(s.rng, "trng");
+  assert.deepEqual(s.crypto_native, ALL_OK);
+  const wrappedGxws = createMuseDirect({ platform: { gxws: { default: sysTest }, storage, log: () => {} } }).status();
+  assert.equal(wrappedGxws.crypto, "native+js");
+  // stock firmware's system.test is a different module: wrapped or not, it falls back to pure JS
+  const stock = createMuseDirect({ platform: { loadNative: () => ({ default: { getById() {}, run() {} } }), storage, log: () => {} } }).status();
+  assert.equal(stock.crypto, "js");
+});
+
+test("native functions without Function.prototype (no .bind/.call, as on the watch) still work", () => {
+  const plain = nodeNativeCrypto();
+  const bare = {};
+  for (const k of Object.keys(plain)) {
+    const f = plain[k];
+    if (typeof f !== "function") { bare[k] = f; continue; }
+    const g = function (...a) { return f(...a); };
+    Object.setPrototypeOf(g, null); // typeof g === "function", but g.bind / g.call are undefined
+    bare[k] = g;
+  }
+  assert.equal(typeof bare.x25519, "function");
+  assert.equal(bare.x25519.bind, undefined);
+  const mem = {};
+  const storage = { get: (k) => mem[k], set: (k, v) => { mem[k] = v; } };
+  const md = createMuseDirect({ platform: { loadNative: () => ({ default: Object.assign({ version: "gxws-0.1", open() {}, poll() {} }, bare) }), storage, log: () => {} } });
+  const s = md.status();
+  assert.equal(s.crypto, "native+js");
+  assert.equal(s.rng, "trng");
+  assert.deepEqual(s.crypto_native, ALL_OK);
+});
+
 test("ask() end to end over the mocked gxws with the node:crypto native crypto on the same system.test object", async () => {
   const mod = nodeNativeCrypto();
   const r = await runLoopback({ transport: "gxws", autoCrypto: true, cryptoMod: mod });

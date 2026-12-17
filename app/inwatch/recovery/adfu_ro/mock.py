@@ -1,6 +1,6 @@
 """In-process simulation of the boot ROM ADFU and the leopard loader, with a fake eMMC.
 
-Behaviour follows static2/loader_af.md:
+Behaviour follows private notes:
   * ROM: CBW/CSW; inquiry, RAM write/read, run. `run` starts the loader only if the RAM image carries the
     leopard entry literals; otherwise the mock "crashes" (no more replies).
   * Loader handshake as in actions-adfu connect_usb().
@@ -9,7 +9,7 @@ Behaviour follows static2/loader_af.md:
     per sector) and the buffer is sent anyway, exactly like 0x2ff74ed8 which discards the driver result.
   * `af` sub=1 replies AA 00 00 00 and then resets (device gone); sub=0 hangs; sub=2 powers off.
   * Unknown 16-byte commands are recorded and ignored (the loader returns 5 and loops).
-  * The G6 storage write (canary.WRITE_OPCODE, handler 0x2ff74e18, static3/g6_write_path.md): the data phase is
+  * The G6 storage write (canary.WRITE_OPCODE, handler 0x2ff74e18, private notes): the data phase is
     received into the SAME 0x4000-byte buffer `rs` uses, in chunks of min(length, 0x4000); each complete chunk is
     written (driver result ignored, as at 0x2ff74eba), then one status AA 00 00 00 after the last chunk; a short
     receive sends status 3, writes nothing for that chunk, and later bytes are parsed as commands again.
@@ -58,6 +58,10 @@ class MockDevice:
         self.corrupt_writes = 0                   # next N driver writes store one flipped byte
         self.busy_reads_after_write = 0           # after each write, this many card reads fail (card busy)
         self.short_receive_after = None           # data phase stops after this many bytes: status 3
+        self.clock = None                         # G8: optional clock shared with the host-side pacer
+        self.idle_budget_s = None                 # G8: loader receive idle budget; exceeded -> status 3 and the
+                                                  # host's later bytes are parsed as commands (logged as stray)
+        self.receive_waits_forever = False      # G8a: model a loader that waits indefinitely
         self._busy_left = 0
 
     def seed(self, address, data):
@@ -234,13 +238,23 @@ class MockDevice:
             if not length:
                 self._status(0)
                 return
-            self._wdata = {"address": address, "left": length, "chunk": bytearray(), "got": 0}
+            self._wdata = {"address": address, "left": length, "chunk": bytearray(), "got": 0,
+                           "last": self.clock() if self.clock else None}
             return
         # anything else: recorded above, ignored (loader returns 5)
 
     def _write_data(self, data):
         """Data phase of a storage write: bytes go into the rs buffer chunk by chunk (0x2ff74ea0)."""
         w = self._wdata
+        if self.clock and self.idle_budget_s is not None:
+            now = self.clock()
+            if w["last"] is not None and now - w["last"] > self.idle_budget_s:
+                self.log.append({"stage": "loader", "op": "write-receive-timeout", "received": w["got"]})
+                self._wdata = None
+                self._status(3)
+                self.log.append({"stage": "loader", "op": "stray-data-as-command", "head": bytes(data[:2])})
+                return
+            w["last"] = now
         while data and self._wdata is not None:
             if self.short_receive_after is not None and w["got"] >= self.short_receive_after:
                 self.log.append({"stage": "loader", "op": "write-short-receive", "received": w["got"]})
@@ -319,6 +333,8 @@ class MockDevice:
             raise TransportTimeout("mock: injected timeout after partial data")
         if self.in_reads in self.timeout_on_in:
             raise TransportTimeout("mock: injected timeout")
+        if not self.out and self._wdata is not None and self.receive_waits_forever:
+            raise TransportTimeout("mock: the loader is still receiving")
         if not self.out and self._wdata is not None:
             # the host stopped sending inside a write data phase: the loader's receive times out (~0.5 s idle,
             # 0x2ff74744), it sends status 3 and writes nothing for the chunk (0x2ff74ec4)

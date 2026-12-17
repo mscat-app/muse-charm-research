@@ -18,8 +18,8 @@ const later = (f, ms = 0) => setTimeout(f, ms);
 export class FakeMuse {
   constructor(provider, { mp3 = new Uint8Array(0), scenario = "normal" } = {}) {
     this.p = provider;
-    this.state = { access_token: "", refresh_token: "", node_id: "", vm_token: "", tts_mp3: mp3, scenario };
-    this.log = { fetch_vms: [], refresh: [], upgrades: [], gadget_me: [], handshakes: 0, register: [], chat: [], subscribe: [], tts: [], link_result: [], resets: 0, errors: [] };
+    this.state = { access_token: "", refresh_token: "", node_id: "", vm_token: "", tts_mp3: mp3, scenario, wakeStatus: 403 };
+    this.log = { fetch_vms: [], refresh: [], upgrades: [], gadget_me: [], handshakes: 0, register: [], chat: [], subscribe: [], tts: [], link_result: [], resets: 0, errors: [], keepalives: [], wake: [], requests: [] };
     this.tokenSeq = 0;
   }
 
@@ -45,6 +45,7 @@ export class FakeMuse {
       const ok = auth === `Bearer ${s.access_token}`;
       this.log.fetch_vms.push({ ok, api_version: header["X-API-Version"] });
       if (!ok) return { code: 401, body: { error: "unauthorized" } };
+      if (s.noVms) return { code: 200, body: { vm_list: [] } };   // 9.1.25 review 2: an account with no VM
       return { code: 200, body: { vm_list: [
         { vm_ws_url: "wss://ignored.example/v1/noise", vm_auth_token: s.vm_token, vm_name: "Test VM", vm_id: VM_ID, default: true },
         { vm_url: "wss://other.example", vm_auth_token: "other", vm_name: "Other", vm_id: "vm-other" },
@@ -62,6 +63,13 @@ export class FakeMuse {
       s.refresh_token = "hatch_refresh:ref-rot-" + this.tokenSeq;
       return { code: 200, body: { payload: { access_token: s.access_token, refresh_token: s.refresh_token } } };
     }
+    if (path === "/vm/wake" && method === "POST") { // 9.1.25: commit 7817857; the real server says 401/403 to device tokens today
+      let req = null;
+      try { req = JSON.parse(data); } catch (e) { req = null; }
+      this.log.wake.push({ auth_ok: auth === `Bearer ${s.access_token}`, body: req, api_version: header["X-API-Version"], content_type: header["Content-Type"], user_agent: header["User-Agent"] || null, at: Date.now() });
+      const code = s.wakeStatus;
+      return { code, body: code >= 200 && code < 300 ? { ok: true } : { error: "Forbidden" } };
+    }
     return { code: 404, body: { error: "not found" } };
   }
 
@@ -74,7 +82,9 @@ export class FakeMuse {
     this.log.upgrades.push({ path: url.replace(/^[a-z]+:\/\/[^/]+/, "").split("?")[0], vm_id: vm, auth_ok: authOk, user_agent: headers["User-Agent"] || headers["user-agent"] || null });
     if (!authOk) return { status: 401 };
     if (vm !== VM_ID) return { status: 403 };
-    return { status: 101, conn: new VmConn(this, toClient, closeClient) };
+    const conn = new VmConn(this, toClient, closeClient);
+    (this.conns || (this.conns = [])).push(conn); // 9.1.25 tests: drop one from the server side
+    return { status: 101, conn };
   }
 
   // ---- mock @system.websocketfactory (as observed in glyphix-emu) ----
@@ -110,7 +120,9 @@ export class FakeMuse {
   // ---- mock gxws binding (inwatch/fwpatch/src/gxws.c semantics) ----
   // opts.sendOpen: push event 0 after a successful upgrade (inferred on the watch)
   // opts.queueCap: native queue limit in events (64 on the watch)
-  gxwsModule({ sendOpen = true, queueCap = 64, queueBytes = 200 * 1024 } = {}) {
+  // opts.splitFirst: deliver the first server message (Noise message 2) in pieces of this many bytes,
+  // as the phone relay may do (watch 2026-12-13: message 2 arrived as 32 bytes)
+  gxwsModule({ sendOpen = true, queueCap = 64, queueBytes = 200 * 1024, splitFirst = 0 } = {}) {
     const self = this;
     const socks = new Map();
     let next = 0x2000;
@@ -129,19 +141,30 @@ export class FakeMuse {
         const h = next += 8;
         const s = { q: [], bytes: 0, dropped: 0, conn: null, closed: false, maxMsg };
         socks.set(h, s);
-        const r = self.accept(url, headers, (bytes) => later(() => { if (!s.closed) push(s, { event: 1, code: 0, opcode: 2, data: bytes.slice().buffer }); }),
+        const r = self.accept(url, headers, (bytes) => later(() => {
+          if (s.closed) return;
+          if (splitFirst && !s.splitDone) {
+            s.splitDone = true;
+            for (let i = 0; i < bytes.length; i += splitFirst) push(s, { event: 1, code: 0, opcode: 2, data: bytes.slice(i, i + splitFirst).buffer });
+            return;
+          }
+          push(s, { event: 1, code: 0, opcode: 2, data: bytes.slice().buffer });
+        }),
           () => later(() => { if (!s.closed) { s.closed = true; push(s, { event: 2, code: 1000, opcode: 1, data: "" }); } }));
         if (r.status !== 101) { push(s, { event: 3, code: 500, opcode: 1, data: `upgrade failed: HTTP ${r.status}` }); return h; }
         s.conn = r.conn;
-        if (sendOpen) later(() => push(s, { event: 0, code: 0, opcode: 1, data: "" }), 2);
+        if (sendOpen) later(() => push(s, { event: 0, code: 200, opcode: 1, data: "" }), 2); // the watch reports code 200 (HTTP status) with open (G11 stage 5)
         return h;
       },
       send(h, data, opcode) {
         this.calls.send++;
         const s = socks.get(h);
         if (!s || s.closed || !s.conn) return -1;
-        if (!(data instanceof ArrayBuffer) || opcode !== 2) return -1;
+        if (!(data instanceof ArrayBuffer)) return -1;
         const copy = new Uint8Array(data).slice();
+        // like WearPro (G12 2026-12-13): the phone's opcode 2 is a PING; the server's pong comes back as event 4
+        if (opcode === 2) { later(() => { if (!s.closed) push(s, { event: 4, code: 200, opcode: 10, data: copy.slice().buffer }); }); return copy.length; }
+        if (opcode !== 1) return -1;
         later(() => s.conn.onClient(copy));
         return 0;
       },
@@ -215,7 +238,10 @@ class VmConn {
     const sid = fr.stream_id;
     if (fr.kind === "reset") { this.m.log.resets++; this.subscribers.delete(sid); return; }
     if (fr.kind === "body_chunk") {
-      if (sid === this.controlId) { for (const msg of this.messages.feed(fr.value.data)) this.onControl(msg); }
+      if (sid === this.controlId) {
+        if (!fr.value.data.length) this.m.log.keepalives.push({ service, end_body: fr.value.end_body, at: Date.now() }); // 9.1.25: the SDK keepalive
+        for (const msg of this.messages.feed(fr.value.data)) this.onControl(msg);
+      }
       else if (this.uploads.has(sid)) {
         const u = this.uploads.get(sid);
         u.parts.push(fr.value.data);
@@ -229,6 +255,7 @@ class VmConn {
       return;
     }
     const req = fr.value;
+    this.m.log.requests.push({ verb: req.verb, path: req.path, service });
     if (req.path === "/api/gadget/control") {
       if (service !== 6) throw new Error("control stream must use the gadget service");
       this.controlId = sid;
@@ -259,16 +286,17 @@ class VmConn {
       this.turnNo++;
       const userId = `u${this.turnNo}-${(Math.random() * 1e6) | 0}`;
       const summary = Object.assign({}, req);
-      if (req.items) summary.items = req.items.map((it) => (it.data_base64 ? Object.assign({}, it, { data_base64: it.data_base64.length }) : it));
+      if (req.items) summary.items = req.items.map((it) => (it.data_base64 ? Object.assign({}, it, { data_base64: it.data_base64.length, data_b64_head: it.data_base64.slice(0, 64), data_b64_tail: it.data_base64.slice(-64), data_b64_full: it.data_base64 }) : it));
       summary.service = service; summary.x_app_id = hdr["x-app-id"]; summary.has_request_id = !!hdr["x-request-id"];
       this.m.log.chat.push(summary);
       this.events([{ type: "event", event: "message.user", payload: { session_id: "main", message_id: userId, role: "user", text: req.message || "" } }]);
       this.respond(sid, 200, utf8Encode(JSON.stringify({ message_id: userId, session_id: "main" })), true, [{ key: "content-type", value: "application/json" }]);
-      later(() => this.answer(userId), 50);
+      later(() => this.answer(userId), this.m.state.answerDelayMs || 50);   // 9.1.25 review 2: a slow Muse
       return;
     }
     if (path === "/api/gadget/me" && verb === "GET") { // fake_muse.py answers the same
       this.m.log.gadget_me.push({ service });
+      if (this.m.state.meSilent) return;   // 9.1.25 review 2: a probe that gets no answer (the socket stays up)
       this.respond(sid, 200, utf8Encode('{"ok":true,"result":{"muse_name":"Muse"}}'), true, [{ key: "content-type", value: "application/json" }]);
       return;
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Passive ADFU waiter (PLAN_en.md section 1 item 6a). Read-only, safe to run anytime.
+"""Passive ADFU waiter (a private note section 1 item 6a). Read-only, safe to run anytime.
 
 Start this BEFORE anything is sent to the watch. It polls the macOS I/O
 Registry (`ioreg -p IOUSB -l -w0`) about every 50 ms and records, with

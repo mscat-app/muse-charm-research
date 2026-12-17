@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // Noise_XX_25519_AESGCM_SHA256, initiator side, on a crypto provider.
 // Port of the Muse Gadgets SDK linux/src/musegadget/noise/noise_xx.py
 // (Apache-2.0, Meta) with the same rejections (low-order keys, all-zero DH,

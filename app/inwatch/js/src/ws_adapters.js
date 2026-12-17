@@ -24,9 +24,11 @@
 //     h  = mod.open(url, headerLines[, maxMsgSize])  -> handle (int) | -1   (blocks <= 5 s: MAS RPC)
 //          headerLines = "Key:Value\r\n" per header
 //     r  = mod.send(h, ArrayBuffer|string[, opcode])  -> int, < 0 = error  (blocks <= 5 s)
+//          opcode is the phone's enum (WearPro iOS, 2026-12-13): 1 = binary frame, 2 = PING (see GXWS_SEND_OPCODE)
+//          on the watch (G11 stage 5): returns the byte count; a string with no opcode goes out as a BINARY frame
 //     r  = mod.close(h[, code[, reason]])             -> int               (blocks <= 3 s)
 //     ev = mod.poll(h) -> undefined | { event, code, opcode, data, dropped }
-//          event 0 = open (inferred), 1 = message (inferred), 2 = closed, 3 = error
+//          event 0 = open (seen on the watch, code 200 = the HTTP status), 1 = message (seen), 2 = closed, 3 = error
 //          data: string when opcode == 1, ArrayBuffer otherwise
 //          data: undefined for an empty non-text event (open, local close)
 //          dropped: events lost because the native queue (64 events / 200 KiB) was full
@@ -61,11 +63,14 @@ function makeAdapter(kind) {
 
 /**
  * Adapter 1: @system.websocketfactory.
- * opts: { openTimeoutMs = 15000 }
+ * opts: { openTimeoutMs = 15000, maxSendBytes = 0 }
+ *   maxSendBytes  when set, the link keeps every message at most this big (2026-12-15: on the phone, the
+ *                 first 16 KiB voice chunk ended the session; 10.5 KiB chunks are what reached Muse before)
  */
-export function websocketFactoryConnector(wsf, { openTimeoutMs = 15000 } = {}) {
+export function websocketFactoryConnector(wsf, { openTimeoutMs = 15000, maxSendBytes = 0 } = {}) {
   return (url, headers) => new Promise((resolve, reject) => {
     const a = makeAdapter("websocketfactory");
+    if (maxSendBytes) a.maxSendBytes = maxSendBytes;
     let opened = false, settled = false, ws;
     const fail = (err) => { if (!settled) { settled = true; reject(err); } };
     const timer = setTimeout(() => { fail(new Error("websocket open timed out")); try { ws.close({ code: 1000, reason: "timeout" }); } catch (e) { /* gone */ } }, openTimeoutMs);
@@ -82,7 +87,9 @@ export function websocketFactoryConnector(wsf, { openTimeoutMs = 15000 } = {}) {
       else a._deliver(m.data);
     };
     ws.onerror = (e) => {
-      const why = `websocket error${e && e.code != null ? " " + e.code : ""}${e && e.reason ? ": " + e.reason : ""}`;
+      let more = "";
+      try { more = JSON.stringify(e, (k, v) => (typeof v === "string" && v.length > 40 ? v.slice(0, 12) + "…" : v)).slice(0, 200); } catch (x) { more = String(e).slice(0, 120); }
+      const why = `websocket error${e && e.code != null ? " " + e.code : ""}${e && e.reason ? ": " + e.reason : ""}${more && more !== "{}" ? " " + more : ""}`;
       if (!opened) { clearTimeout(timer); fail(new Error(why)); }
       a._closed(why);
     };
@@ -116,7 +123,7 @@ export const GXWS_MAX_MESSAGE = 66 * 1024;
  *   openTimeoutMs     wait for the open event (default 10000)
  *   assumeOpenAfterMs if no open event but also no error arrives within this time
  *                     after a successful connect RPC, treat the socket as open
- *                     (event 0 = open is inferred from the disassembly, not seen). Default 3000; 0 disables.
+ *                     (event 0 = open, confirmed on the watch in G11 stage 5 with code 200). Default 3000; 0 disables.
  *   maxSendBytes      largest single message (MAS packets are ~12000 bytes; default 11000)
  *   freeGraceMs       delay between the close/error event and mod.free(h), so a MAS-thread notification
  *                     that is still running never meets a freed client (default 500)
@@ -124,7 +131,12 @@ export const GXWS_MAX_MESSAGE = 66 * 1024;
  * decrypts synchronously); the native queue is emptied again between deliveries, so a slow decrypt
  * does not let the 64-event / 200 KiB native queue overflow.
  */
-export function gxwsConnector(mod, { pollMs = 20, maxMessageSize = GXWS_MAX_MESSAGE, openTimeoutMs = 10000, assumeOpenAfterMs = 3000, maxSendBytes = 11000, freeGraceMs = 500 } = {}) {
+// The opcode gxws/MAS send takes is the PHONE's enum, not the WebSocket opcode (G12 2026-12-13, WearPro iOS):
+// 1 goes out as a BINARY frame with the exact bytes, 2 goes out as a PING (the server answers with a pong that
+// carries the same bytes, which is why Noise "message 2" was our own 32-byte message 1).
+export const GXWS_SEND_OPCODE = 1;
+
+export function gxwsConnector(mod, { pollMs = 20, maxMessageSize = GXWS_MAX_MESSAGE, openTimeoutMs = 10000, assumeOpenAfterMs = 3000, maxSendBytes = 11000, freeGraceMs = 500, sendOpcode = GXWS_SEND_OPCODE } = {}) {
   return (url, headers) => new Promise((resolve, reject) => {
     const a = makeAdapter("gxws");
     a.maxSendBytes = maxSendBytes;
@@ -188,6 +200,9 @@ export function gxwsConnector(mod, { pollMs = 20, maxMessageSize = GXWS_MAX_MESS
       // event 1 (message), or an unknown event carrying data. gxws gives data undefined for an
       // empty non-text event (it never allocates a zero-length ArrayBuffer).
       if (ev.data == null) return;
+      // event 4 / opcode 9-10: a ping or pong (seen on the watch: event 4, opcode 10, the bytes of our own
+      // ping). Never a message: delivering it once made Noise read our message 1 as message 2.
+      if (e === 4 || ev.opcode === 9 || ev.opcode === 10) return;
       open();
       if (ev.opcode === 1 || typeof ev.data === "string") a._deliver(String(ev.data));
       else a._deliver(toU8(ev.data).slice());
@@ -215,7 +230,7 @@ export function gxwsConnector(mod, { pollMs = 20, maxMessageSize = GXWS_MAX_MESS
     a.send = (u8) => {
       if (a.closed) throw new Error("websocket is closed");
       if (u8.length > maxSendBytes) throw new Error(`message of ${u8.length} bytes exceeds the MAS limit (${maxSendBytes})`);
-      const r = mod.send(h, toArrayBuffer(u8), 2);
+      const r = mod.send(h, toArrayBuffer(u8), sendOpcode);
       if (typeof r === "number" && r < 0) throw new Error(`gxws send failed (${r})`);
     };
     a.close = () => {

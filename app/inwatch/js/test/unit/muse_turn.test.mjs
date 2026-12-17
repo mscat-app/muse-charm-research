@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // Port of the SDK's linux/tests/test_muse_turn.py: copied from the cloud relay's
 // test/unit/muse_turn.test.mjs, run against the watch copy of muse_turn.js.
 // (Includes two send_and_wait cases from test_send_and_wait.py.)
@@ -380,4 +383,15 @@ test("ReplyReader: another message.user closes the answer; repeated seq is dropp
   r.take({ type: "event", event: "message.user", seq: 2, payload: { session_id: "main", message_id: "u9", role: "user" } });
   r.take({ ...ev2("delta.message_done", "r7", { display_text: "Someone else's" }), seq: 6 });
   assert.equal(replyText(r.turn), "Mine");
+});
+
+test("the user's own row (a voice note's transcription) is never taken as a reply", () => {
+  // watch 2026-12-13: Muse once answered by repeating the question
+  const t = sharedTurn();
+  assert.deepEqual(t.feed(event("delta.message_done", "u1", { content: "Q1?\n[file:audio/wav voice_note.wav]" })), []);
+  assert.deepEqual(t.feed(event("message.assistant", "u1", { display_text: "Q1?" })), []);
+  assert.deepEqual(t.feed(event("delta.message_done", "r1", { parent: "u1", content: "A1." })), [R("r1", "A1.", "", true, true)]);
+  assert.equal(replyText(t), "A1.");
+  const s = sideTurn();
+  assert.deepEqual(s.feed(event("delta.message_done", "u1", { session: "side", content: "echo" })), []);
 });

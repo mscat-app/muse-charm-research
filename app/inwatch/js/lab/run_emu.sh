@@ -6,7 +6,7 @@
 set -u
 HERE=${0:A:h}
 APP=$1; PKG=$2; LOG=$3; TMO=${4:-60}; DONE=${5:-"LAB DONE|LAB FAIL"}
-B=${GX_BIN:-$HOME/Documents/DT_Ultra4_Muse/toolchain/node_modules/@glyphix/cli-darwin-arm64/bin}
+B=${GX_BIN:-<workspace>/toolchain/node_modules/@glyphix/cli-darwin-arm64/bin}
 cd $APP || exit 2
 PATH=$B:/opt/homebrew/bin:$PATH gx build -d generic-watch-368x448 -f > $LOG.build 2>&1
 if grep -iE "error|fatal" $LOG.build; then echo "BUILD FAILED (see $LOG.build)"; exit 3; fi
@@ -20,6 +20,10 @@ if [ ! -d $IMG ]; then
   for f in font-faces fonts global.pkg surface; do cp -R $TPL/$f $IMG/; done
   cp $TPL/apps/emulator.launcher.pkg $IMG/apps/ 2>/dev/null
   printf '{\n  "apps": {\n    "%s": { "uri": "pkg://%s" },\n    "emulator.launcher": { "uri": "pkg://emulator.launcher" }\n  },\n  "dials": {}\n}\n' $PKG $PKG > $IMG/pkgs.db
+fi
+# PKG_ADD="assets/server.jsc=/path/server.jsc ..." adds files gx build leaves out (tools/pkg_add.py)
+if [ -n "${PKG_ADD:-}" ] && [ -f "$DIST" ]; then
+  python3 ${HERE:h:h:h}/tools/pkg_add.py $DIST $DIST ${=PKG_ADD} >> $LOG.build 2>&1 || { echo "PKG_ADD FAILED"; exit 4; }
 fi
 [ -f "$DIST" ] && cp $DIST $IMG/apps/$PKG.pkg
 cd $IMG

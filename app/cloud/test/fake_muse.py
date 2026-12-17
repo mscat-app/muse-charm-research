@@ -1,3 +1,6 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+# Modified: parts of this fake server (handshake, send_frame and the receive loop) follow the Muse Gadgets SDK test linux/tests/test_link_client.py (see THIRD_PARTY_NOTICES.md).
 """A fake Muse backend for local end-to-end tests, built from the Muse Gadgets
 SDK's OWN Python code wherever possible, so the wire format is the SDK's:
 

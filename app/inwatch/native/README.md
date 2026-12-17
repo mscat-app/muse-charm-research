@@ -194,4 +194,5 @@ All code in this folder was written for this project and is released under **CC0
 The X25519 design follows SUPERCOP ref10 (field representation, inversion chain) and TweetNaCl, both
 public domain. AES and GCM follow FIPS-197 and NIST SP 800-38D. No third-party source was copied.
 `tools/minilink.py` is the previous run's own tool. The test vectors come from RFC 7748, FIPS-197,
-the GCM specification, and the Muse SDK (`esp32/tests/vectors`, Apache-2.0, read at test time, not copied).
+the GCM specification, and the Muse SDK (`esp32/tests/vectors`, Apache-2.0): the C build reads them from the SDK at test time; the JS tests use an
+unmodified copy, `../js/test/vectors/device_handshake_transcript_v1.json` (see THIRD_PARTY_NOTICES.md).

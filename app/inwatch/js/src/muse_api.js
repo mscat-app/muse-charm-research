@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // Muse device API from the watch: leased VM lookup and device-token rotation,
 // as linux/src/musegadget/muse_api.py and service.py do it (via the cloud
 // relay's muse_api.js / net.js), over Glyphix @system.fetch.
@@ -13,6 +16,13 @@ export const API_URLS = ["https://api.muse.ai", "https://hatch-api.meta.ai"];
 export const NOISE_HOST = "hatch.metaaivm.com";
 export const FETCH_PATH = "/fetch_vms";
 export const REFRESH_PATH = "/device_token/refresh";
+// 9.1.25: the SDK's POST <api>/vm/wake (commit 7817857, 2026-12-16; linux muse_api.py wake_vm). The commit
+// says the server does not accept device tokens there yet (401/403), so today this only logs a refusal.
+export const WAKE_PATH = "/vm/wake";
+export const WAKE_TIMEOUT_MS = 10000;             // WAKE_TIMEOUT_S
+export const WAKE_INTERVAL_MS = 30000;            // WAKE_INTERVAL_S: the floor between two wakes
+export const WAKE_REFUSED_MS = 600000;            // WAKE_REFUSED_INTERVAL_S: after 401/403/404, per VM
+export const WAKE_LIMITED_MAX_MS = 3600000;       // WAKE_LIMITED_MAX_S: 429 backoff cap
 export const TOKEN_REFRESH_AGE_S = 3 * 3600; // service.py: rotate tokens older than this first
 // The SDK sends "musegadget/<__version__> (<model>; <system> <machine>) Python/<x.y.z>" on REST and on
 // the WebSocket upgrade, and its __version__ in link.register. We send the same product token and
@@ -54,8 +64,17 @@ export function apiRoot(apiUrlV2, test = {}) {
   return (v || API_BASE).replace(/\/+$/, "");
 }
 
-/** The Noise WebSocket base URL (scheme://host[:port]). */
-export function noiseBase(savedHost, test = {}) {
+/**
+ * The Noise WebSocket base URL (scheme://host[:port]).
+ * relay: "ws://<LAN IP>:<port>/<secret>" of tools/noise_relay.py, which opens the real wss:// to the
+ * Muse and passes each message across whole (through WearPro, wss:// messages arrive cut to 32 bytes;
+ * plain ws:// arrives whole: watch, 2026-12-13). Noise stays end to end. LAN ws:// only.
+ */
+export function noiseBase(savedHost, test = {}, relay = null) {
+  if (relay) {
+    if (!isTestUrl(relay)) throw new Error("noiseRelay must be ws:// to a LAN or loopback address");
+    return String(relay).replace(/\/+$/, "");
+  }
   if (test && test.noiseBase) {
     if (!isTestUrl(test.noiseBase)) throw new Error("test.noiseBase is for local tests only (ws to loopback/LAN)");
     return test.noiseBase.replace(/\/+$/, "");
@@ -137,4 +156,52 @@ export async function refreshDeviceToken(fetchFn, refreshToken, deviceId, root, 
     return { tokens: { access_token: d.access_token, refresh_token: d.refresh_token }, status: 200 };
   }
   return { tokens: null, status: null };
+}
+
+/**
+ * wake_vm -> { status } (status null for a transport failure). Never throws. Only the device access
+ * token and {"vm_id"} go out, as the SDK sends them. No answer is taken to say the token is bad.
+ */
+export async function wakeVm(fetchFn, accessToken, root, vmId, timeoutMs = WAKE_TIMEOUT_MS) {
+  try {
+    const { status } = await httpJson(fetchFn, {
+      url: root + WAKE_PATH, method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "X-API-Version": "1.0.0", "Content-Type": "application/json", "User-Agent": USER_AGENT },
+      body: JSON.stringify({ vm_id: vmId }),
+      timeoutMs,
+    });
+    return { status };
+  } catch (e) { return { status: null }; }
+}
+
+/** service.py _jittered: ms made 0-25 % longer (random() in [0, 1)). */
+export function jittered(ms, random = Math.random) { return ms + (ms / 4) * random(); }
+
+/** FNV-1a 32-bit of a string, as hex: the wake waits are kept per VM under this, not under the id. */
+export function fnv1a(str) {
+  let h = 0x811c9dc5;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i) & 0xff; h = Math.imul(h, 0x01000193) >>> 0; }
+  return ("0000000" + h.toString(16)).slice(-8);
+}
+
+/**
+ * The SDK's answer rules for one wake (service.py, commit 7817857), on a wait record
+ * { floor, vms: { <fnv1a>: { until, limited } } } (ms epoch). Returns the new record; does not mutate.
+ *   2xx: the VM's wait goes back to 0.  401/403/404: refused, this VM waits 600 s.
+ *   429: limited, 60 s doubling to 3600 s (@system.fetch cannot read Retry-After).  null: the VM's wait is
+ *   cleared.  Anything else: only the 30 s floor.  Every wait is made 0-25 % longer.
+ */
+export function wakeAnswer(rec, key, status, t, random = Math.random) {
+  const out = { floor: t + jittered(WAKE_INTERVAL_MS, random), vms: Object.assign({}, (rec && rec.vms) || {}) };
+  const prev = out.vms[key] || null;
+  if (status === null || (status >= 200 && status < 300)) delete out.vms[key];
+  else if (status === 401 || status === 403 || status === 404) out.vms[key] = { until: t + jittered(WAKE_REFUSED_MS, random), limited: 0 };
+  else if (status === 429) {
+    const lim = Math.min(WAKE_LIMITED_MAX_MS, prev && prev.limited ? prev.limited * 2 : 60000);
+    out.vms[key] = { until: t + jittered(lim, random), limited: lim };
+  }
+  const keys = Object.keys(out.vms);
+  if (keys.length > 8) for (const k of keys.slice(0, keys.length - 8)) delete out.vms[k]; // ESP32 keeps 8
+  return out;
 }

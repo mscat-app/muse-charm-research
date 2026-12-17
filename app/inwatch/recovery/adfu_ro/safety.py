@@ -52,7 +52,7 @@ def check_output_path(out):
             raise Refused("refusing output path %s: device nodes and /Volumes are never written" % p)
         if _inside_source_tree(p):
             raise Refused("refusing output path %s: dumps are vendor data with secrets and never go inside the "
-                          "source trees (muse-app / muse-charm-research); use research_private" % p)
+                          "source trees (muse-app / muse-charm-research); use private_notes" % p)
     for p in (absp,) + companion_paths(absp):
         if os.path.lexists(p):
             raise Refused("refusing to overwrite existing path %s" % p)
@@ -134,7 +134,7 @@ def read_scope(approval, start, length):
 def approve_g3(real, g3_flag):
     """G3 round trip (enter ROM ADFU, load the loader into RAM, handshake, 'af' sub=1): no storage access."""
     if not real or not g3_flag:
-        raise Refused("roundtrip needs --real AND --i-have-user-approval-for-G3 (PLAN step G3, user go-ahead)")
+        raise Refused("roundtrip needs --real AND --i-have-user-approval-for-G3 (PLAN step G3, owner go-ahead)")
     return _make_approval("G3")
 
 
@@ -148,7 +148,7 @@ def approve_real(real, g4_flag, g5_flag, start=None, length=None):
         raise Refused("give exactly one approval flag")
     if not (g4_flag or g5_flag):
         raise Refused("--real needs an explicit approval flag (--i-have-user-approval-for-G4 or -G5). "
-                      "Each real step needs the user's go-ahead (PLAN section 2).")
+                      "Each real step needs the owner's go-ahead (PLAN section 2).")
     step = "G4" if g4_flag else "G5"
     if start is not None:
         lo, hi = G4_SCOPE if step == "G4" else G5_SCOPE
@@ -170,7 +170,7 @@ def approve_g4r(real, g4r_flag, start, length):
                       % (start, length, lo, hi))
     if not real or not g4r_flag:
         raise Refused("romread on hardware needs --real AND --i-have-user-approval-for-G4R (PLAN step G4R, "
-                      "user go-ahead); offline rehearsal: romstub/tests and adfu_ro/tests (emulated ROM)")
+                      "owner go-ahead); offline rehearsal: romstub/tests and adfu_ro/tests (emulated ROM)")
     return _make_approval("G4R")
 
 
@@ -201,3 +201,36 @@ def approve_g6(real, g6_flag):
         raise Refused("canary on hardware needs --real AND --i-have-user-approval-for-G6 (PLAN step G6, user "
                       "go-ahead); without --real it runs against the mock")
     return _make_approval("G6")
+
+
+def approve_g8a(real, flag):
+    """G8a: loader receive-timeout measurement on the G6 canary block (cut-short writes of the proof pattern)."""
+    if not real:
+        if flag:
+            raise Refused("--i-have-user-approval-for-G8a is only accepted together with --real")
+        return None
+    if not flag:
+        raise Refused("measure on hardware needs --real AND --i-have-user-approval-for-G8a (owner go-ahead)")
+    return _make_approval("G8A")
+
+
+def approve_g8(real, flag):
+    """G8: rehearsal write of fw0_sys from the backup (byte-identical to the card), paced, block by block."""
+    if not real:
+        if flag:
+            raise Refused("--i-have-user-approval-for-G8 is only accepted together with --real")
+        return None
+    if not flag:
+        raise Refused("restore on hardware needs --real AND --i-have-user-approval-for-G8 (owner go-ahead)")
+    return _make_approval("G8")
+
+
+def approve_g10(real, flag):
+    """G10: write the patched fw0_sys blocks (or write the backup's bytes back), paced, block by block."""
+    if not real:
+        if flag:
+            raise Refused("--i-have-user-approval-for-G10 is only accepted together with --real")
+        return None
+    if not flag:
+        raise Refused("patch on hardware needs --real AND --i-have-user-approval-for-G10 (owner go-ahead)")
+    return _make_approval("G10")

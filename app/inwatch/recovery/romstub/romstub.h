@@ -7,7 +7,7 @@
  * It only READS the boot storage, through the ROM API slot p_brom_card_read ([0x188 + 0xc]).
  *
  * Every number below is mirrored in layout.py; tests/test_romstub.py checks that both agree.
- * Evidence for each BROM address is in research_private/.../static2/rom_stub.md.
+ * Evidence for each BROM address is in private_notes
  */
 #ifndef ROMSTUB_H
 #define ROMSTUB_H

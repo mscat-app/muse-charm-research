@@ -4,7 +4,7 @@
   "private": true,
   "description": "Cloudflare Worker relay between a smartwatch and the user's Muse (Muse Gadgets SDK internet-gadget protocol, client side).",
   "type": "module",
-  "license": "Apache-2.0",
+  "license": "(MIT AND Apache-2.0)",
   "scripts": {
     "test": "node --test test/unit/",
     "test:e2e": "node test/e2e.mjs",

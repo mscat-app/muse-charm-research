@@ -11,7 +11,7 @@ import wave
 import numpy as np
 
 RATE = 22050
-VOICE = {"name": "Kyoko", "rate": 140, "up": 1.38}      # candidate B, chosen by the user
+VOICE = {"name": "Kyoko", "rate": 140, "up": 1.38}      # candidate B
 
 
 def speak(text, voice, rate):

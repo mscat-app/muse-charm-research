@@ -1,7 +1,7 @@
 /*
  * romstub.c - ROM-only eMMC read stub for the ATS3085S ("leopard") boot ROM ADFU.
  *
- * Fallback for PLAN_en.md 1.4b: read the boot eMMC without the vendor loader adfus_u.bin.
+ * Fallback for a private note 1.4b: read the boot eMMC without the vendor loader adfus_u.bin.
  *
  * How it is used (host side: host_session.py):
  *   1. host writes this image to RS_CODE_BASE with ROM CBW 0xCD/0x13 (RAM write) and reads it back

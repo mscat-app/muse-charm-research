@@ -146,7 +146,7 @@ async function main() {
   const stateDir = join(dir, "sdkstate");
   execFileSync("mkdir", ["-p", stateDir]);
   writeFileSync(join(stateDir, "pairing.json"), JSON.stringify(pairing));
-  writeFileSync(join(stateDir, "identity.json"), JSON.stringify({ mac: "02:00:00:a1:b2:c3" }));
+  writeFileSync(join(stateDir, "identity.json"), JSON.stringify({ mac: "02:00:00:00:00:01" }));
   const pushOut = execFileSync("python3", ["-I", join(root, "tools/push_identity.py"), "--url", R, "--state-dir", stateDir, "--allow-http"],
     { env: { ...process.env, MUSE_RELAY_ADMIN_KEY: ADMIN } }).toString();
   check("push_identity.py loads the identity and prints no token", /paired/.test(pushOut) && !pushOut.includes(tokens.access) && !pushOut.includes(tokens.refresh) && !pushOut.includes(ADMIN), pushOut.trim().split("\n").pop());

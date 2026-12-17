@@ -161,7 +161,7 @@ def start_loader(rom, loader_blob, sleep=time.sleep, log=print, on_run=None):
     """ROM stage: inquiry, RAM write, read-back compare, run. Returns the inquiry bytes.
 
     on_run() is called just BEFORE the run CBW is written: from that moment the loader may be running (the ROM
-    sends the run CSW before it jumps, static2/rom_stub.md), even if reading the CSW fails afterwards, so the
+    sends the run CSW before it jumps, private notes), even if reading the CSW fails afterwards, so the
     caller must treat the session as started and end it with 'af' sub=1."""
     info = rom.inquiry()
     log("ROM inquiry: %r" % (info,))
@@ -181,7 +181,7 @@ def safe_end(loader, log=print):
     """Try hard to end the session with af sub=1. Returns True on success.
 
     If the loader handshake never completed (or the first 'af' got no answer), the loader may still sit in its
-    connect loop (no timeout, static2/loader_af.md section 3), where a raw 'af' is not parsed. So the handshake
+    connect loop (no timeout, private notes section 3), where a raw 'af' is not parsed. So the handshake
     is (re)tried first in those cases; it only uses the whitelisted 16 x 'c' and ack frames. Sent to a loader
     that is already in its command loop, 'cc..' is an unknown code (dispatcher returns 5, PROVEN 0x2ff749c2) and
     is ignored."""

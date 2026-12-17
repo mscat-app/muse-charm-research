@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // One request sent to Muse, followed through its chat event stream.
 // A faithful JS port of the Muse Gadgets SDK's
 //   linux/src/musegadget/muse_turn.py  (MuseTurn, ReplayScope, transcript_text)
@@ -278,6 +281,10 @@ export class MuseTurn {
   _message(name, event, payload, scoped) {
     const messageId = payload.message_id || event.message_id || payload.id;
     if (!isStr(messageId) || !messageId || payload.role === "user") return [];
+    // Never our own message: a voice note's transcription can come back as an update of the user's
+    // row ("<transcript>\n[file:audio/wav ...]"), and taken as a reply its TTS repeats the question
+    // (watch, 2026-12-13). The SDK's ESP32 voice client reads only message.assistant rows (muse_chat_link.c).
+    if (this._userIds.has(messageId) || payload.role === "system") return [];
     const parent = payload.reply_to_message_id || payload.parent_message_id;
     let reply = this._replies.get(messageId);
     if (parent && !this._userIds.has(parent) && !this._replies.has(parent) && !(scoped && parent === messageId)) {

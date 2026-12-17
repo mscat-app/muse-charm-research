@@ -52,6 +52,26 @@ export function mp3DurationMs(b) {
   return { ms: Math.round(seconds * 1000), frames };
 }
 
+/**
+ * Where to cut a growing MP3 so the first piece holds only whole frames: { cut, ms } with `cut` the
+ * byte just past the last whole frame (an ID3 tag at the start stays in) and `ms` its play time.
+ * The last frame is kept back unless `final`, as more bytes may still change what follows it.
+ */
+export function mp3Cut(b, final = false) {
+  let i = 0, seconds = 0, cut = 0, cutS = 0;
+  while (i + 4 <= b.length) {
+    const tag = id3Size(b, i);
+    if (tag) { if (i + tag > b.length) break; i += tag; cut = i; continue; }
+    const f = frameAt(b, i);
+    if (f && f.len > 4 && i + f.len <= b.length && (i + f.len + 4 <= b.length ? (frameAt(b, i + f.len) || id3Size(b, i + f.len)) : final)) {
+      seconds += f.samples / f.rate; i += f.len; cut = i; cutS = seconds;
+    } else if (f && f.len > 4 && i + f.len > b.length) break;
+    else i++;
+  }
+  if (final) cut = b.length;
+  return { cut, ms: Math.round(cutS * 1000) };
+}
+
 export function isMp3(b) {
   if (b.length < 4) return false;
   const tag = id3Size(b, 0);

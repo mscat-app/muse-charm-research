@@ -35,20 +35,31 @@ export function fromHex(h) {
 
 /** UTF-8 encode a JS string (lone surrogates become U+FFFD, like TextEncoder). */
 export function utf8Encode(s) {
-  const out = [];
-  for (let i = 0; i < s.length; i++) {
+  // Writes straight into a Uint8Array: a plain JS array costs 8-16 bytes per byte on QuickJS, which a
+  // voice note (a ~130 KB JSON body) cannot afford on the watch's 768 KB JS heap.
+  const n = s.length;
+  let ascii = true;
+  for (let i = 0; i < n; i++) if (s.charCodeAt(i) >= 0x80) { ascii = false; break; }
+  if (ascii) {
+    const out = new Uint8Array(n);
+    for (let i = 0; i < n; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+  const out = new Uint8Array(utf8Length(s) + 4);
+  let o = 0;
+  for (let i = 0; i < n; i++) {
     let c = s.charCodeAt(i);
     if (c >= 0xd800 && c < 0xe000) {
-      const c2 = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      const c2 = i + 1 < n ? s.charCodeAt(i + 1) : 0;
       if (c < 0xdc00 && c2 >= 0xdc00 && c2 < 0xe000) { c = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00); i++; }
       else c = 0xfffd;
     }
-    if (c < 0x80) out.push(c);
-    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
-    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    if (c < 0x80) out[o++] = c;
+    else if (c < 0x800) { out[o++] = 0xc0 | (c >> 6); out[o++] = 0x80 | (c & 63); }
+    else if (c < 0x10000) { out[o++] = 0xe0 | (c >> 12); out[o++] = 0x80 | ((c >> 6) & 63); out[o++] = 0x80 | (c & 63); }
+    else { out[o++] = 0xf0 | (c >> 18); out[o++] = 0x80 | ((c >> 12) & 63); out[o++] = 0x80 | ((c >> 6) & 63); out[o++] = 0x80 | (c & 63); }
   }
-  return new Uint8Array(out);
+  return o === out.length ? out : out.slice(0, o);
 }
 
 export function utf8Length(s) {
@@ -117,6 +128,82 @@ export function b64Encode(b) {
   }
   parts.push(s);
   return parts.join("");
+}
+
+/**
+ * JSON bytes of obj (pyJson, ASCII) with the string value `marker` replaced by the base64 of `data`,
+ * written straight into one Uint8Array: no base64 string and no JSON copy of it (the watch's JS heap
+ * is 768 KB, and a voice note's base64 alone is ~130 KB).
+ */
+export function pyJsonWithB64(obj, marker, data) {
+  const j = pyJson(obj), q = JSON.stringify(marker), at = j.indexOf(q);
+  if (at < 0 || j.indexOf(q, at + 1) >= 0) throw new Error("pyJsonWithB64: marker must occur exactly once");
+  const pre = j.slice(0, at + 1), post = j.slice(at + q.length - 1);
+  const n = data.length, bl = 4 * Math.ceil(n / 3);
+  const out = new Uint8Array(pre.length + bl + post.length);
+  for (let i = 0; i < pre.length; i++) out[i] = pre.charCodeAt(i);
+  let o = pre.length, i = 0;
+  for (; i + 2 < n; i += 3) {
+    const v = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+    out[o++] = B64.charCodeAt(v >> 18); out[o++] = B64.charCodeAt((v >> 12) & 63);
+    out[o++] = B64.charCodeAt((v >> 6) & 63); out[o++] = B64.charCodeAt(v & 63);
+  }
+  if (i < n) {
+    const v = (data[i] << 16) | (i + 1 < n ? data[i + 1] << 8 : 0);
+    out[o++] = B64.charCodeAt(v >> 18); out[o++] = B64.charCodeAt((v >> 12) & 63);
+    out[o++] = i + 1 < n ? B64.charCodeAt((v >> 6) & 63) : 61; out[o++] = 61;
+  }
+  for (let k = 0; k < post.length; k++) out[o++] = post.charCodeAt(k);
+  return out;
+}
+
+/**
+ * The same bytes as pyJsonWithB64(obj, marker, data), made a piece at a time: returns
+ * { length, next() } where next() gives the next Uint8Array of at most partBytes (every piece but
+ * the last is exactly partBytes) and null once all `length` bytes are out. Only one piece lives at a
+ * time, so a 5 s voice note (80 KB WAV) no longer needs a ~107 KB body next to it on the watch's
+ * 768 KB JS heap (G12 2026-12-13: the app died right after the first chunk of a long voice note).
+ */
+export function pyJsonB64Parts(obj, marker, data, partBytes) {
+  const j = pyJson(obj), q = JSON.stringify(marker), at = j.indexOf(q);
+  if (at < 0 || j.indexOf(q, at + 1) >= 0) throw new Error("pyJsonB64Parts: marker must occur exactly once");
+  if (!(partBytes >= 4)) throw new Error("pyJsonB64Parts: partBytes must be at least 4");
+  const pre = j.slice(0, at + 1), post = j.slice(at + q.length - 1);
+  const n = data.length, length = pre.length + 4 * Math.ceil(n / 3) + post.length;
+  let seg = 0, i = 0, sent = 0;
+  const quad = new Uint8Array(4);
+  let qp = 4;
+  function next() {
+    if (sent >= length) return null;
+    const out = new Uint8Array(Math.min(partBytes, length - sent));
+    let o = 0;
+    while (o < out.length) {
+      if (seg === 0) {
+        if (i < pre.length) { out[o++] = pre.charCodeAt(i++); continue; }
+        seg = 1; i = 0;
+      }
+      if (seg === 1) {
+        if (qp < 4) { out[o++] = quad[qp++]; continue; }
+        if (i + 2 < n) {
+          const v = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+          quad[0] = B64.charCodeAt(v >> 18); quad[1] = B64.charCodeAt((v >> 12) & 63);
+          quad[2] = B64.charCodeAt((v >> 6) & 63); quad[3] = B64.charCodeAt(v & 63);
+          i += 3; qp = 0; continue;
+        }
+        if (i < n) {
+          const v = (data[i] << 16) | (i + 1 < n ? data[i + 1] << 8 : 0);
+          quad[0] = B64.charCodeAt(v >> 18); quad[1] = B64.charCodeAt((v >> 12) & 63);
+          quad[2] = i + 1 < n ? B64.charCodeAt((v >> 6) & 63) : 61; quad[3] = 61;
+          i = n; qp = 0; continue;
+        }
+        seg = 2; i = 0;
+      }
+      out[o++] = post.charCodeAt(i++);
+    }
+    sent += out.length;
+    return out;
+  }
+  return { length, next };
 }
 
 /** Read a little-endian u32. */

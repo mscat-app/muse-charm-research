@@ -24,8 +24,17 @@ DT NO.1「DT Ultra 4 Pro」（Actions ATS3085S / Zephyr + Glyphix）を研究用
 | 🔬 | 頭だけ本物の Muse にする道（Mac なし・クラウド中継など）と先人の挑戦 | [11_brain_routes](docs/11_brain_routes.md) |
 | 🧪 | 中継を時計の中に入れる（OS に小さな追加、パソコン上とエミュレーターで検証済み・実機未書き込み） | [12_inwatch_relay](docs/12_inwatch_relay.md) |
 | ✅ | 修理モードから記憶装置（eMMC）を読み書きし、全体バックアップを取る（壊れても戻せる安全網。公開ローダーが読めない原因を特定して直した） | [13_recovery](docs/13_recovery.md) |
+| ✅ | **Mac なしで本物の Muse と会話する（道 A）**：時計のアプリに同梱した小さなスクリプトを iPhone の WearPro の中で動かし、Muse と直接つなぐ（2026-12-15 に実機で会話できた） | [14_phone_route](docs/14_phone_route.md) |
+| 🔬 | 声の待ち時間を短くする：録りながら送る（録音停止から 1.7 秒で受け渡し）、返事の声をかけらで鳴らす、息つぎの所で切る | [15_voice_streaming](docs/15_voice_streaming.md) |
+| 🔬 | Muse 本体（VM）が眠る問題：公式と同じ合図（keepalive）、/vm/wake（まだサーバーが受け付けない）、眠っている間の質問の預かり | [16_muse_sleep](docs/16_muse_sleep.md) |
+| 🔬 | 時計で分かったこと：音量の API、充電中は画面の「常に」が 15 秒になる理由、JS のメモリ 768 KB、2〜3 回目の録音で落ちる問題（調査中）、自動試験の台 | [17_watch_findings](docs/17_watch_findings.md) |
 
-✅ 実機で確認済み／🔬 研究中／❌ 調べた結果できなかった
+✅ 実機で確認済み／🔬 研究中／❌ 調べた結果できなかった／🧪 パソコン上とエミュレーターだけで検証
+
+## いまの状態（2026-12-17）
+- 時計 → iPhone（WearPro の中のスクリプト）→ Muse の道で、Mac なしで会話できています。話し終えてから文字と声が出始めるまで、約 20 秒です。
+- 残っている大きな問題は 2 つです。Muse 本体が眠ると起こせないこと（[16](docs/16_muse_sleep.md)）と、2〜3 回目の録音でアプリが落ちること（[17](docs/17_watch_findings.md)）。
+- 9.1.24〜9.1.25 の変更（息つぎで切る、合図、/vm/wake、質問の預かり）は Mac の試験に合格し、時計での確認はこれからです。
 
 ## 中身
 ```
@@ -33,6 +42,8 @@ docs/        調べてわかったこと（機体・OS、入れ方、落とし�
 app/         時計アプリ（Glyphix）。logic/life.js が暮らしの動き、tools/gen_ux.py が画面を生成
 app/watchface/ 文字盤の読み書き（dtres.py）、Muse の文字盤作り（make_muse_face.py）、入れる道具（install_face.py）
 app/gadget/  本物の Muse につなぐブリッジ（Muse Gadgets SDK を利用）
+app/phone/   道 A の iPhone 側スクリプト（muse_phone_tail.js）と、iPhone 側でできることを調べた試験用スクリプト
+app/inwatch/ Muse SDK の手順を QuickJS 向けに移植したもの（js/）、OS への小さな追加（native/・fwpatch/）、修理モードの道具（recovery/）
 app/tools/   写真→部品（make_muse.py）、声（make_voice.py / voicekit.py）、
              時計への書き込み（watch_at.py / install_watch.sh）、Mac 中継（relay_server.py / brain.py）
 ```
@@ -53,7 +64,12 @@ app/tools/   写真→部品（make_muse.py）、声（make_voice.py / voicekit.
 - whisper.cpp（音声認識）
 
 ## ライセンス
-- プログラム（`app/` 以下のコード）：MIT License（[LICENSE](LICENSE)）
+- プログラム（`app/` 以下のコード）：MIT License（[LICENSE](LICENSE)）。例外は次の 2 つです。
+  - Muse Gadgets SDK（Meta）から移植した、または一部をもとにしたファイル：Apache License 2.0（[LICENSE-APACHE-2.0](LICENSE-APACHE-2.0)）。
+    どのファイルかは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) に書きました。
+  - `app/inwatch/native/`：CC0-1.0（そのフォルダの README のとおり）。
 - 文書（`docs/`、README）：CC BY 4.0（[LICENSE-docs.md](LICENSE-docs.md)）
-- メーカーのファームウェア、公開 SDK のローダー、その他の第三者のファイルは含みません。それぞれの権利者の条件に従ってください。
+- メーカーのファームウェア、公開 SDK のローダー、その他の第三者のファイルは含みません。例外は、SDK の試験用データ 1 件（無変更のコピー）と、
+  ファームウェアの版を確かめるための短い照合用のバイト（関数の先頭 8 バイトなど、合わせて約 350 バイト）だけです。
+  詳しくは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。それぞれの権利者の条件に従ってください。
 - これは非公式の研究です。DT NO.1、Actions Technology、Glyphix、Meta（Muse）とは関係ありません。

@@ -35,12 +35,40 @@ VA_BASE = 0x10000000
 # JsModule::Data record of "system.test" in app.bin: {const char *name; JsValue (*require)(JsVM&)}
 SYSTEST_REC = 0x26e1a4
 SYSTEST_NAME, SYSTEST_INIT = 0x102ccc68, 0x1023ee2d
-# Version label (see research_private version_check): the watch's only version string. WearPro shows its first
+# Version label (see private_notes version_check): the watch's only version string. WearPro shows its first
 # three fields ("1.77.1") and offers the official update when the server's V1.77.1 is newer. Lowering the patch
 # field to 0 lets WearPro bring the watch back to stock with an ordinary update. 88216 (PRODUCT_MATCH_NUM) stays.
 VERSION_STR = 0x27f4ca
 VERSION_STOCK, VERSION_LOWERED = b'1.77.1.88216R\0', b'1.77.0.88216R\0'
 SDFS_PROBE_END = 0x2dee80  # 0x2ded44..0x2dee80 holds the 'ksdfs' record the runtime reads at a fixed VA
+
+# Optional in-place patches inside the stock range (2026-12-17, private_notes).
+# Each entry: file offset in app.bin, the stock bytes (checked), the new bytes. Off by default; the
+# validator (validate_ota.py --expect-feature NAME) keeps its own copy of this table.
+FEATURES = {
+    # 'alwayson': the Settings screen-timeout "always" (0xff) is no longer replaced by 15 s while the
+    # charger is connected (a private note). Five halfwords; each sits before a cmp/cbz, so flags do not leak.
+    'alwayson': (
+        (0x087bea, b'\x12\x78', b'\x00\x22'),   # ClockTimeoutScreen::onPostEvent: ldrb r2,[r2] -> movs r2,#0
+        (0x024bb0, b'\x1b\x78', b'\x00\x23'),   # setting changed from the phone: ldrb r3,[r3] -> movs r3,#0
+        (0x0285ee, b'\x5e\xd0', b'\x5e\xe0'),   # charger plugged event: beq -> b (always the unplug/restore path)
+        (0x0283d6, b'\x0b\xd1', b'\x0b\xe0'),   # battery event while charging: bne -> b (skip)
+        (0x0e6226, b'\x2b\x78', b'\x00\x23'),   # boot registerInfo: ldrb r3,[r5] -> movs r3,#0
+    ),
+    # 'heap900k': JS heap limit (JS_SetMemoryLimit literal, only pc-relative user ldr r1 at 0x1015ac1c)
+    # 768000 -> 921600 (a private note). Experimental: the pools are shared with textures.
+    'heap900k': (
+        (0x15adb0, (768000).to_bytes(4, 'little'), (921600).to_bytes(4, 'little')),
+    ),
+}
+
+
+def apply_features(d, names):
+    for n in names:
+        for off, old, new in FEATURES[n]:
+            if bytes(d[off:off + len(old)]) != old:
+                raise SystemExit('feature %s: stock bytes at %#x not as expected' % (n, off))
+            d[off:off + len(new)] = new
 
 
 def sha256(b):
@@ -92,10 +120,11 @@ def cmd_extract(a):
         raise SystemExit('round trip FAILED')
 
 
-def patch_app(app, blob, entry, blob_va, lower_version=True):
+def patch_app(app, blob, entry, blob_va, lower_version=True, features=()):
     d = bytearray(app)
     if bytes(d[VERSION_STR:VERSION_STR + len(VERSION_STOCK)]) != VERSION_STOCK:
         raise SystemExit('version string not as expected at %#x' % VERSION_STR)
+    apply_features(d, features)
     if lower_version:
         d[VERSION_STR:VERSION_STR + len(VERSION_LOWERED)] = VERSION_LOWERED
     off = blob_va - VA_BASE
@@ -134,7 +163,8 @@ def cmd_build(a):
     parts = {p['name']: p for p in L.partition_table(param_raw) if p['file_id'] == 4}
     sys_part = parts['fw0_sys']
 
-    app2 = patch_app(s['app'], blob, entry, blob_va, lower_version=not a.keep_version)
+    features = sorted(set(a.feature or ()))
+    app2 = patch_app(s['app'], blob, entry, blob_va, lower_version=not a.keep_version, features=features)
     if len(app2) > sys_part['size']:
         raise SystemExit('patched app.bin does not fit fw0_sys')
 
@@ -177,6 +207,9 @@ def cmd_build(a):
                         free_in_fw0_sys=sys_part['size'] - len(app2)),
                temp=dict(size=hex(len(temp2)), crc32=hex(L.crc32(temp2)), fw0_temp_free=temp_part['size'] - len(temp2)),
                omitted=omit, partitions=[p['file_name'] for p in L.xml_partitions(oxml)])
+    if features:   # only then: the default build's report stays byte-identical
+        rep['features'] = {n: [dict(off=hex(o), va=hex(VA_BASE + o), old=b.hex(), new=c.hex()) for o, b, c in FEATURES[n]]
+                           for n in features}
     open(a.out + '.build.json', 'w').write(json.dumps(rep, indent=1) + '\n')
     print(json.dumps(rep, indent=1))
 
@@ -215,6 +248,8 @@ def main():
     b.add_argument('--keep-version', action='store_true',
                    help='keep the stock version string 1.77.1 (default: label the build 1.77.0 so WearPro offers '
                         'the official V1.77.1 as an update)')
+    b.add_argument('--feature', action='append', choices=sorted(FEATURES),
+                   help='extra pinned in-place patch inside the stock range (repeatable); default none')
     r = sub.add_parser('rollback')
     r.add_argument('--stock', required=True)
     r.add_argument('--out', required=True)

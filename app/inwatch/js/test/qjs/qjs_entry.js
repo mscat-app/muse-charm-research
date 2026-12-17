@@ -14,7 +14,7 @@ import { createJsCryptoProvider, createAutoCryptoProvider } from "../../src/cryp
 import { encodeNoiseFrames } from "../../src/framing.js";
 import { NoiseTransport } from "../../src/transport.js";
 import * as E from "../../src/envelope.js";
-import { toHex, fromHex } from "../../src/bytes.js";
+import { toHex, fromHex, b64Encode, pyJson, utf8Encode, pyJsonWithB64, pyJsonB64Parts } from "../../src/bytes.js";
 import NC from "../../src/noisecrypto.js";
 import { runLoopback, checkLoopback } from "../support/loopback.js";
 
@@ -115,6 +115,37 @@ async function main() {
       check("museDirect.ask loopback with a 201600-byte MP3", fails.length === 0, fails.join("; "));
       console.log(`METRIC ask_200k_mp3 heap_delta_peak_incl_fake=${heap().peak - h0.used}`);
     } catch (e) { check("museDirect.ask loopback with a 201600-byte MP3", false, String(e && e.stack || e)); }
+  }
+  // sender side only: the voice note body as link.sendVoice builds it
+  {
+    const w = new Uint8Array(96044); for (let i = 0; i < w.length; i++) w[i] = (i * 7) & 0xff;
+    const h0 = heap(); resetPeak();
+    const body = utf8Encode(pyJson({ message: "", device_id: "x", items: [{ type: "file", mime_type: "audio/wav", filename: "voice_note.wav", data_base64: b64Encode(w) }] }));
+    console.log(`METRIC voice_body_96k sender_peak=${heap().peak - h0.used} body=${body.length}`);
+    const h1 = heap(); resetPeak();
+    const body2 = pyJsonWithB64({ message: "", device_id: "x", items: [{ type: "file", mime_type: "audio/wav", filename: "voice_note.wav", data_base64: "\u0000m\u0000" }] }, "\u0000m\u0000", w);
+    check("pyJsonWithB64 builds the same voice body", body2.length === body.length && toHex(body2.subarray(0, 64)) === toHex(body.subarray(0, 64)) && toHex(body2.subarray(-64)) === toHex(body.subarray(-64)));
+    {
+      const src = pyJsonB64Parts({ message: "", device_id: "x", items: [{ type: "file", mime_type: "audio/wav", filename: "voice_note.wav", data_base64: "\u0000m\u0000" }] }, "\u0000m\u0000", w, 1001);
+      const got = new Uint8Array(src.length); let off = 0, p;
+      while ((p = src.next())) { got.set(p, off); off += p.length; }
+      check("pyJsonB64Parts gives the same voice body in pieces", off === body2.length && toHex(got) === toHex(body2));
+    }
+    console.log(`METRIC voice_body_96k_direct sender_peak=${heap().peak - h1.used}`);
+  }
+  // voice questions as the watch records them (PCM in a WAV header): heap cost per format
+  for (const [label, rate, bits, secs] of [["16k16_3s", 16000, 16, 3], ["8k16_3s", 8000, 16, 3], ["8k8_3s", 8000, 8, 3], ["8k8_6s", 8000, 8, 6]]) {
+    const n = rate * (bits / 8) * secs, w = new Uint8Array(44 + n), dv = new DataView(w.buffer);
+    const tag = (o, t) => { for (let i = 0; i < 4; i++) w[o + i] = t.charCodeAt(i); };
+    tag(0, "RIFF"); dv.setUint32(4, 36 + n, true); tag(8, "WAVE"); tag(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, rate, true); dv.setUint32(28, rate * bits / 8, true); dv.setUint16(32, bits / 8, true); dv.setUint16(34, bits, true); tag(36, "data"); dv.setUint32(40, n, true);
+    for (let i = 44; i < w.length; i++) w[i] = (i * 7) & 0xff;
+    const h0 = heap(); resetPeak();
+    try {
+      const r = await runLoopback({ transport: "gxws", wav: w, provider: createJsCryptoProvider({ x25519Slice: 16 }) });
+      const fails = checkLoopback(r, { transport: "gxws" });
+      console.log(`METRIC voice_${label} bytes=${w.length} ok=${fails.length === 0} heap_delta_peak_incl_fake=${heap().peak - h0.used}`);
+    } catch (e) { console.log(`METRIC voice_${label} error ${e && e.message}`); }
   }
   // ---- automatic crypto choice on the watch engine ----
   {

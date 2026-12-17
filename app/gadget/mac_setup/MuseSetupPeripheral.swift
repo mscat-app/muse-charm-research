@@ -11,7 +11,8 @@
 //   SUB <mtu> | UNSUB | W <hex>   (a reassembly chunk the phone wrote to RX)
 // Protocol on stdin:                   N <hex>  (notify on TX) | Q (quit)
 //
-// Build:  swiftc -O MuseSetupPeripheral.swift -o muse-setup-peripheral
+// Build:  swiftc -O MuseSetupPeripheral.swift -o muse-setup-peripheral -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist
+//         (the embedded Info.plist carries NSBluetoothAlwaysUsageDescription; without it macOS kills the helper, exit 134)
 // Run:    ./muse-setup-peripheral MuseGadgetA1B2C3   (from Terminal, which needs
 //         the Bluetooth permission in System Settings > Privacy & Security)
 //
@@ -106,9 +107,12 @@ final class SetupPeripheral: NSObject, CBPeripheralManagerDelegate {
 
     func peripheralManager(_ p: CBPeripheralManager, didAdd service: CBService, error: Error?) {
         if let error = error { emit("ADV err add: \(error.localizedDescription)"); return }
+        // The apps read manufacturer data FF FF <flag> (company 0xFFFF, flag 00 = not set up, as
+        // linux/ble_server.py sends). iOS drops this key; macOS may pass it on (to be seen on a scanner).
         p.startAdvertising([
             CBAdvertisementDataLocalNameKey: name,
             CBAdvertisementDataServiceUUIDsKey: [setupService],
+            CBAdvertisementDataManufacturerDataKey: Data([0xFF, 0xFF, 0x00]),
         ])
     }
 

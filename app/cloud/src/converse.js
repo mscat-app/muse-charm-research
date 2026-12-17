@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // One request and its answer (service.send_and_wait in the SDK's
 // linux/src/musegadget/service.py), on a LinkSession. No Workers-only APIs,
 // so the same code runs in workerd and in Node (test/bench_node.mjs).

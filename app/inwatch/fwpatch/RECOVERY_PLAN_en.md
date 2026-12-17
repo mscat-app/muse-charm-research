@@ -3,7 +3,7 @@
 DT NO.1 DT Ultra 4 Pro, fw 1.77.1 (C191 D2), Actions ATS3085S ("leopard"), board A5S27GLY.
 Merged from the adfu / nvram / otapath tracks and their adversarial reviews (reviewer corrections applied;
 where reviewer and track disagree with evidence, the reviewer wins). Source notes:
-`recovery/{adfu,nvram,otapath}/NOTES.md`, `recovery/review-{adfu,nvram,otapath}/NOTES.md`.
+`private notes`.
 Nothing here was run against the watch. Every address is a VA in stock `app.bin` (VA = 0x10000000 + file
 offset), in mbrec (`mbrec.dec`, runs at 0x2ff70000), in the public leopard BROM hex, or in the public
 leopard `adfus_u.bin`, as stated.
@@ -177,7 +177,7 @@ never been accepted by the watch. Section 4 lists the exact criteria.
   (0x100b7fb8).
 * **If BT_MAC is lost the watch invents a new one**: `bt_manager_bt_mac` 0x1010a9b4 (from BT init
   0x1010a5b8) builds prefix (RAM 0x3800d0ff) + 3 random bytes (0x10200ed8) and persists it with
-  `property_set_factory("BT_MAC",...,12)` (0x1010aa38) (PROVEN). Controller fallback 'f44efd12a3b4'
+  `property_set_factory("BT_MAC",...,12)` (0x1010aa38) (PROVEN). Controller fallback <controller default>
   (0x100b6312). Losing BT_MAC = silent permanent change of address, pairing broken.
 * `AT+WRX=nvram` (#20, 0x100ad334): any name that is a prefix of "BT_MAC" **including the empty name**
   (`AT+WRX=nvram`, `AT+WRX=nvram,`) enters a branch that calls `set_factory(name, value, strlen(value))`
@@ -234,7 +234,7 @@ never been accepted by the watch. Section 4 lists the exact criteria.
 
 ---
 
-## 2. Needs the user's go-ahead (in this order; each step separately)
+## 2. Needs the owner's go-ahead (in this order; each step separately)
 
 Every step: battery > 60 %, on the charger where possible, phone nearby, no sync running. Stop at the
 first unexpected result.
@@ -338,7 +338,7 @@ string key is needed (never `BT_MAC`, its prefixes, or an empty name; never a th
 
 ## 7. Addendum (2026-12-11, zero-risk work done)
 * Tools for 1.2-1.6 exist: `../recovery/adfu_ro` (read-only), `../recovery/host` (waiter + allow-list sender), `../recovery/restore_plan` (dry-run planner), `../recovery/romstub` (ROM-only fallback reader), TEMP-only packages (`build.sh` steps 10-13). None has been used on the watch.
-* 4a: see `research_private/.../static2/loader_af.md`; session end implemented in adfu_ro.
+* 4a: see `private_notes`; session end implemented in adfu_ro.
 * 4b: ROM stub path works in emulation of the public BROM (28/28). Extra conditions: mask IRQs, preserve r4-r11/SP. SET_CONFIGURATION disables the ROM's 11 s timeout.
 * 4c: SDK recovery.bin has no USB/ADFU path; TEMP CRC is checked before writing fw0_sys; a mid-copy failure can end in an endless loop without USB (INFERRED).
 * 4d: the blob is not reached at boot (PROVEN). **But the stock App Store app imports `@system.test`**, so opening its main page on the patched OS runs the blob's module init (JS object creation only). Prevention rule added: do not open the App Store page on the patched OS until testing is done.
@@ -373,3 +373,72 @@ string key is needed (never `BT_MAC`, its prefixes, or an empty name; never a th
 * Proof pattern written once to 0xd480000+0x4000, witnessed read-back == pattern (persistence proven), original zeros restored and verified.
 * Re-read of 0x0..0x480000 identical to G5 except the two nvram regions (normal).
 * Go criterion 4 met. Met: 1-5. Open: 6 (G8 rehearsal), 7, 8 (G9), 9.
+
+## 13. G7 result (2026-12-12, observation only)
+* WearPro (iOS) checkUpdate was readable through mitmproxy: no certificate pinning. Nothing was modified.
+* The response carries version (V1.77.1, 870001), file URL and fileSize (35,362,304); **no hash field**. The file is on another host (assets2.dt1pro.cn).
+* Cleanup done (iPhone proxy off, CA removed, proxy stopped). Next: G8 (stock-only rehearsal).
+
+## 14. G8 changed to the ADFU route; preparation (2026-12-12, offline)
+* G8 no longer substitutes WearPro traffic. It is a rehearsal: write fw0_sys back from the backup (identical bytes) through ADFU.
+* Blocker: fw0_sys holds 447 loader command codes at 16-aligned slots (41 of 188 blocks). A host stall mid-phase could let them run as commands.
+* Mitigation:
+  * G8a measures the loader's receive idle budget on the canary block. The trials are cut short, so nothing is written.
+  * G8 paces every write and stops sending at 1/4 of that budget.
+* Tools: `adfu_ro measure` (G8a) and `adfu_ro restore` (G8). Real runs are refused until the budget is set. 185 tests OK; a mock run with the real backup and loader gave 188/188.
+* Remaining risk: if fw0_sys were damaged, AT+WRX=adfu is gone. The only other way in is the UART0 loopback (case open).
+
+## 15. G8a result (2026-12-12, real watch)
+* 6 cut-short writes: status 3 after 533.2..533.6 ms of idle every time; the canary block was never changed.
+* Normal host gaps <= 0.025 ms. Pacer limit set to 1/4 of the budget = 133 ms.
+* Re-read of 0x0..0x480000 identical to G5 except the normal nvram changes.
+
+## 16. G8 result (2026-12-12, real watch)
+* All 188 fw0_sys blocks were written back from the backup through ADFU, paced, including the 41 with command codes. Every read-back (witnessed) equalled the backup; 0 rewrites, 0 pacer stops, max host gap 0.79 ms.
+* Normal boot. The re-read of 0x0..0x480000 is identical to G5, fw0_sys included, except the normal nvram changes.
+* The real restore procedure is proven end to end on this unit. Go criterion 6 is met via ADFU. Open: 7, 8 (G9), 9.
+
+## 17. Go criterion 7 re-check and G9 preparation (2026-12-12, Mac only)
+* build.sh passes all 13 steps. The patched TEMP-only package is sha256 374ad38a...7834: built twice, identical; validator 57/57.
+* The patched app.bin differs from stock in 14 bytes (ACTH sums, the system.test require pointer, one version digit). The only reference into the blob is the system.test record, so it runs only on `import '@system.test'` (1.4d re-confirmed). -> **Go criterion 7 met.**
+* Also built: the patched fw0_sys image for the ADFU route (sha256 60fe8e5a...). It differs from the card in 5 of 188 blocks. Not published.
+* G9 test app (inwatch/g9_storage) built; the counter carries over in the emulator. Not yet run on the watch.
+
+## 18. G9 result (2026-12-12, real watch, stock OS)
+* @system.storage values (counter, stop flag) written about 10 s before a restart persisted; the stop flag stayed ON over 2 restarts. The kill-switch premise holds; the G9 part of Go criterion 8 is met.
+
+## 19. G10 preparation (2026-12-12, Mac only)
+* Route: ADFU, writing only the 5 blocks that differ between the patched and stock fw0_sys. Order: blob -> version -> header -> require pointer (last). Per block: witnessed read before, paced write, witnessed read-back. A stopped run puts the touched blocks back. The same tool reverts.
+* DT's own fw0_rec (from the G5 dump; not the SDK build) does no data check on fw0_sys at boot (ACPT flag 0). Its version check uses the FVER record in param, which G10 does not touch. -> The boot-time view equals a completed OTA.
+* Tool: adfu_ro patch (patchwrite.py), 11 tests, suite 196 OK. Mock runs with the real backup and image: apply and revert both DONE.
+* Before running: battery >= 60% and on the cable (criterion 9). After the change: do not open the App Store.
+
+## 20. G10 result (2026-12-12, real watch)
+* The 5 patched blocks were written via ADFU, all verified; the patched OS boots.
+* **AT+WRX=adfu works from the patched OS.** The re-read fw0_sys equals the patched image; everything else equals G5 except the normal nvram changes.
+* The Settings screen still shows "1.77.1-88216R" (it reads another source). Do not count on a WearPro update as the way back; use `adfu_ro patch --direction revert`.
+* After ADFU the watch may come back in USB-disk mode.
+
+## 21. G11 preparation (2026-12-12, Mac only)
+* Lab app inwatch/g11_lab: stages 1-4 (require, version, crypto known answers, random), one per button, with start/done markers in @system.storage. Stage 5 (socket) is not included.
+* The emulator shows `require('@system.test')` returns `{default: obj}`. The lab unwraps it. **museDirect does not, so as it stands it would see no natives and run pure JS. Fix later.**
+* The installed Muse loads the natives on a voice turn (museDirect).
+
+## 22. G11 stages 1-4 result (2026-12-12, real watch, patched OS)
+* Stage 1: 12 functions are visible. Stage 2: gxws-0.1 / gxcrypto-0.1. Stage 3: X25519 and AES-GCM match the known answers and a tampered tag is rejected. Stage 4: random ok. No crash.
+* Left: stage 5 (socket), museDirect's `default` unwrap, and the USB mode falling back to disk mode.
+
+## 23. Stage 5 and the museDirect fix, prepared (2026-12-12, Mac only)
+* museDirect unwraps `{default: obj}` from loadNative()/gxws/nativeCrypto (`unwrapNativeModule`). 92 unit tests (1 new) and the QuickJS run pass; dist rebuilt. It reaches the watch with the next Muse install.
+* Lab button 5 (socket): connect to the Mac echo server, receive the greetings, check the echo, close, free. Checked with a fake module (including a failing first URL) and in the emulator. The target IPs are injected at build time only.
+
+## 24. G11 stage 5 (socket) result (2026-12-12, real watch)
+* PASS. Watch -> WearPro (iPhone) -> home Wi-Fi -> Mac echo server. Greetings (text + binary) received; the watch's g11-hello reached the Mac and came back; closed.
+* Learned: event 0 = open carries code 200 (HTTP status); a string given to send() goes out as a binary frame; text frames arrive as strings.
+* G11 stages 1-5 all pass. Server stopped; Muse restored into the woodenfish slot.
+
+## 25. Fixed Muse (9.0.1) prepared (2026-12-12, Mac only)
+* museDirect: the stage 5 findings (open carries code 200; strings go out as binary) are in the fake server and the comments. 92 unit tests pass.
+* Built Muse 9.0.1 with the in-watch route on (kept in private_notes, not published). It starts in the emulator; with no native module there it falls back to JS crypto and refuses a weak-RNG connection to the real Muse, as designed.
+* Finding: the Mac relay log shows the watch's answers so far came from the Mac's stand-in replies, not the real Muse. This Mac has no Muse Gadgets SDK pairing yet.
+* So 9.0.1 behaves like today until a pairing exists. Talking to the real Muse needs a pairing (an SDK token plus approval in the Muse app).

@@ -1,3 +1,6 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+// Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0 at the top of the repository).
+// Modified: parts of this file are ported from the Muse Gadgets SDK to JavaScript for this project (see THIRD_PARTY_NOTICES.md).
 // museDirect: the Muse relay running INSIDE the watch. The watch itself holds
 // the paired identity (rotating device tokens), looks up its Muse VM over
 // HTTPS (@system.fetch), opens the Noise WebSocket, speaks the Muse Gadgets SDK
@@ -12,6 +15,13 @@
 //   await md.ask({ wav })         (wav: ArrayBuffer | Uint8Array RIFF/WAVE, <= 2 MiB)
 //   await md.play(mp3)            -> playback handle (tts.js playFile)
 //   md.close(); md.unpair()
+//   9.1.25 keep awake (the SDK's BLE keepalive, zephyr mg_vm_link.c / esp32 noise_control):
+//   md.hold(untilMs)              "there is a task until then" (never shortens; noise_ctrl_task_hold)
+//   md.tick()                     every ~5 s: with a task, an empty BodyChunk 15 s after the last send,
+//                                 GET /api/gadget/me after 60 s without a word, close after 150 s;
+//                                 20 s after the task ended the session is closed (once)
+//   await md.wakeVm()             POST /vm/wake with the SDK's waits (>= 30 s apart, 600 s per VM after a
+//                                 refusal, 429 doubling to 3600 s, +0-25 %); waits kept in storage
 //
 // platform = {
 //   fetch:            @system.fetch module (or a function with its fetch(opts) shape)
@@ -38,12 +48,12 @@
 // pure-JS crypto and @system.websocketfactory (or no socket) only, until resetNativeGuard().
 
 import { LinkSession, noiseUrl, MAX_VOICE_BYTES, HttpStreamError } from "./link.js";
-import { fetchVms, refreshDeviceToken, selectVm, apiRoot, noiseBase, TOKEN_REFRESH_AGE_S, USER_AGENT, SDK_VERSION } from "./muse_api.js";
+import { fetchVms, refreshDeviceToken, selectVm, apiRoot, noiseBase, TOKEN_REFRESH_AGE_S, USER_AGENT, SDK_VERSION, wakeVm as wakeVmApi, wakeAnswer, jittered, fnv1a, WAKE_INTERVAL_MS, WAKE_LIMITED_MAX_MS } from "./muse_api.js";
 import { sendAndWait } from "./converse.js";
 import { safeError } from "./redact.js";
 import { mp3DurationMs, isWav } from "./audio.js";
 import { pickConnector } from "./ws_adapters.js";
-import { createAutoCryptoProvider } from "./crypto_provider.js";
+import { createAutoCryptoProvider, unwrapNativeModule } from "./crypto_provider.js";
 import { concatList, toU8 } from "./bytes.js";
 import { playMp3 } from "./tts.js";
 
@@ -62,6 +72,13 @@ const DEFAULTS = {
   linkIdleMs: 120000,
   probeIdleMs: 20000,              // a session idle this long is probed before reuse (SDK: WS ping every 20 s)
   probeTimeoutMs: 5000,
+  keepaliveMs: 15000,              // 9.1.25: NOISE_CTRL_KEEPALIVE_MS / MG_VM_KEEPALIVE_MS: keeps the VM and the socket alive; 0: none.
+                                   // It goes from the phone to the cloud, not over Bluetooth, so it does not keep WearPro awake
+                                   // (the watch's nudge does); the SDK's "keep the iOS app awake" is its BLE route (zephyr mg_vm_link.c 350-352)
+  rxCheckMs: 60000,                // with a task, probe after this long without a word (esp32 KEEPALIVE_INTERVAL_MS)
+  rxDeadMs: 150000,                // with a task, close after this long without a word (esp32 RX_IDLE_TIMEOUT_MS)
+  idleCloseMs: 20000,              // close this long after the task ended (NOISE_CTRL_IDLE_CLOSE_MS)
+  wakeKey: "museDirect.wakeHold",  // storage key of the /vm/wake waits ({floor, node, vms: {fnv1a(vm): {until, limited}}})
   allowWeakRng: false,             // true: allow Noise keys from the fallback-weak RNG with the real Muse (development only)
   upgradeUserAgent: USER_AGENT,    // User-Agent on the WebSocket upgrade, as the SDK sends one; null: none
   native: "auto",                  // "auto" | "off": "off" never touches system.test natives
@@ -78,6 +95,7 @@ const DEFAULTS = {
   x25519Slice: 16,
   pinRemoteStatic: null,           // optional hex of the VM's Noise static key (the SDK does not pin)
   test: null,                      // { apiBase, noiseBase }: loopback/LAN http/ws only, for local tests
+  noiseRelay: null,                // "ws://<LAN IP>:<port>/<secret>": the Mac's tools/noise_relay.py (muse_api.noiseBase)
   gxwsOptions: {},
   wsfOptions: {},
 };
@@ -125,10 +143,10 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
   // Native module: platform.gxws / nativeCrypto as given, or loaded lazily (and guarded) via loadNative().
   let nativeMod = null, gxwsMod = null;
   if (c.native !== "off") {
-    nativeMod = platform.nativeCrypto || platform.gxws || null;
-    gxwsMod = platform.gxws || null;
+    nativeMod = unwrapNativeModule(platform.nativeCrypto || platform.gxws || null);
+    gxwsMod = unwrapNativeModule(platform.gxws || null);
     if (!platform.gxws && typeof platform.loadNative === "function") {
-      const m = stage("load", () => { try { return platform.loadNative() || null; } catch (e) { notes.push("load: " + safeError(e)); return null; } }, null);
+      const m = stage("load", () => { try { return unwrapNativeModule(platform.loadNative()) || null; } catch (e) { notes.push("load: " + safeError(e)); return null; } }, null);
       gxwsMod = m;
       if (!nativeMod) nativeMod = m;
     }
@@ -154,7 +172,9 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
     return transport;
   };
 
-  const st = { link: null, connecting: null, refreshing: null, chain: Promise.resolve(), idleTimer: null, connects: 0, invokesRefused: 0, turns: 0, last: null, unsaved: null, probes: 0, probeFailures: 0 };
+  const st = { link: null, connecting: null, refreshing: null, chain: Promise.resolve(), idleTimer: null, connects: 0, invokesRefused: 0, turns: 0, last: null, unsaved: null, probes: 0, probeFailures: 0,
+    taskUntil: 0, inTurn: false, probing: false, keepalives: 0, lastVm: null, waking: null, wakes: 0, lastWake: null };
+  const random = typeof platform.random === "function" ? platform.random : Math.random; // only for the wake jitter
 
   // ---- identity (persisted with @system.storage) ------------------------------
 
@@ -259,7 +279,7 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
   function armIdle() {
     if (st.idleTimer) clearTimeout(st.idleTimer);
     st.idleTimer = null;
-    if (!st.link) return;
+    if (!st.link || st.taskUntil > now()) return; // keep awake: tick() closes it 20 s after the task
     st.idleTimer = setTimeout(() => {
       st.idleTimer = null;
       if (st.link) { log("closing idle Muse session"); closeLink(); }
@@ -315,9 +335,17 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
     }
     const vm = selectVm(vms, id.preferred_vm_id);
     if (!vm) throw new Error(`no Muse VM available (${status === null ? "network" : "HTTP " + status})`);
+    st.lastVm = vm.vm_id || vm.vm_name || null; // for wakeVm(); never logged
+    // what the API says about the VM (state words only; ids masked) — 2026-12-16: every socket open was
+    // refused with "error 13: Permission denied" while the API calls worked
+    try {
+      const words = {};
+      for (const k of Object.keys(vm)) { const v = vm[k]; if (/token|auth|secret|key|id$|_id|url|host|name/i.test(k)) continue; if (typeof v === "boolean" || typeof v === "number" || (typeof v === "string" && v.length <= 24 && !/^[A-Za-z0-9_-]{16,}$/.test(v))) words[k] = v; }
+      log(`VM picked (${(vms || []).length} listed): ${JSON.stringify(words).slice(0, 240)}`);
+    } catch (e) { /* only a log line */ }
     const t = getTransport();
     const link = new LinkSession({
-      url: noiseUrl(noiseBase(id.noise_host, c.test), vm.vm_id || vm.vm_name),
+      url: noiseUrl(noiseBase(id.noise_host, c.test, c.noiseRelay), vm.vm_id || vm.vm_name),
       vmToken: vm.vm_auth_token,
       device: { nodeId: id.node_id, displayName: c.displayName, version: SDK_VERSION, modelId: c.modelId, modelName: c.modelName },
       connect: t.connect,
@@ -331,9 +359,26 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
     // The first native sockets are a guarded stage: a crash in gxws/MAS code counts towards the kill switch.
     const guardGx = t.kind === "gxws" && guard;
     if (guardGx && !guard.enter("gxws")) throw new Error("native socket not started: storage is not writable for the kill switch");
+    const wsUrl = noiseUrl(noiseBase(id.noise_host, c.test, c.noiseRelay), vm.vm_id || vm.vm_name);
     try {
       // A pinned VM key is checked inside the handshake, before message 3 and link.register.
       await link.open({ deadline, pinRemoteStatic: c.pinRemoteStatic });
+    } catch (e) {
+      // 2026-12-16: every socket open got "error 13: Permission denied" while the API calls worked. The
+      // same address over plain HTTPS says whether the server refuses us (401/403) or the socket never
+      // left the phone. Only the status and the host's shape are logged (ids masked, no tokens).
+      if (/error 13|Permission denied/i.test(safeError(e)) && !st.diag13) {
+        st.diag13 = true;
+        const host = String(wsUrl).replace(/^wss?:\/\//, "").replace(/[/?].*$/, "").replace(/[A-Za-z0-9]{8,}/g, "•");
+        try {
+          const r = await fetchFn({ url: String(wsUrl).replace(/^ws/, "http"), method: "GET", header: { Authorization: `Bearer ${vm.vm_auth_token}` }, responseType: "text", timeout: 8000 });
+          log(`socket refused; the same address over HTTPS (${host}) answers ${r && r.code}`);
+        } catch (x) {
+          const code = x && typeof x.code === "number" ? x.code : null;
+          log(`socket refused; the same address over HTTPS (${host}) ${code !== null ? "answers " + code : "fails too"}`);
+        }
+      }
+      throw e;
     } finally { if (guardGx) guard.leave("gxws"); }
     const nodeId = id.node_id;
     link.ended.promise.then((outcome) => {
@@ -352,6 +397,10 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
   // ---- turns --------------------------------------------------------------------
 
   async function runTurn(input, opts) {
+    st.inTurn = true;
+    try { return await runTurn1(input, opts); } finally { st.inTurn = false; }
+  }
+  async function runTurn1(input, opts) {
     const t0 = now();
     const deadline = t0 + (opts.timeoutMs || c.turnTimeoutMs);
     const timing = {};
@@ -370,10 +419,14 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
       const sendOpts = { sessionId: c.sessionId, outputModality, device: c.device };
       const send = input.kind === "wav" ? () => link.sendVoice(input.wav, sendOpts) : () => link.sendChat(heard, sendOpts);
       const tw = now();
+      log(`turn: sending ${input.kind === "wav" ? "voice (" + input.wav.byteLength + " bytes)" : "text"}`);
       const result = await sendAndWait(link, send, c.sessionId, deadline, timing, t0);
       mark("reply_ms", tw);
       const text = result.reply || "";
+      log(`turn: reply ${text.length} chars after ${timing.reply_ms} ms`);
       if (result.reply === null || result.partial) throw new Error(result.detail || "no answer");
+      // the text is known now; the voice takes ~10 s more. onText lets the caller show it at once.
+      if (typeof opts.onText === "function") { try { opts.onText({ heard, text, timing: Object.assign({}, timing) }); } catch (e) { log(`onText threw: ${safeError(e)}`); } }
       let mp3 = null, ms = 0;
       const ids = [...result.turn.replies.values()].filter((r) => r.text.trim()).map((r) => r.message_id);
       if (ids.length && outputModality === "voice" && opts.tts !== false) {
@@ -382,10 +435,11 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
         for (const mid of ids) {
           const left = deadline - now();
           if (left <= 0) throw new Error("timed out before the reply audio");
-          try { parts.push(await link.fetchTts(mid, { timeoutMs: left, maxBytes: c.maxMp3Bytes })); }
+          try { parts.push(await link.fetchTts(mid, { timeoutMs: left, maxBytes: c.maxMp3Bytes, onChunk: opts.onAudio || null })); }
           catch (e) { if (!(e instanceof HttpStreamError)) throw e; log(`TTS for one reply failed: HTTP ${e.status}`); }
         }
         mark("tts_ms", tt);
+        log(`turn: tts ${parts.map((p) => p.length).join("+")} bytes after ${timing.tts_ms} ms`);
         const audio = concatList(parts);
         if (audio.length) { mp3 = audio.buffer.byteLength === audio.length ? audio.buffer : audio.slice().buffer; ms = mp3DurationMs(audio).ms; }
       }
@@ -426,6 +480,135 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
     return job;
   }
 
+  // ---- 9.1.25: keep awake while there is a task, and the SDK's /vm/wake -------------------
+
+  function hold(untilMs) {
+    if (typeof untilMs === "number" && untilMs > st.taskUntil) st.taskUntil = untilMs;
+    if (st.taskUntil > now() && st.idleTimer) { clearTimeout(st.idleTimer); st.idleTimer = null; }
+    return st.taskUntil;
+  }
+
+  /** One look (every ~5 s). -> { task, open, sent, probe, closed } for the caller's log. */
+  function tick() {
+    const t = now();
+    const link = st.link && st.link.alive ? st.link : null;
+    const r = { task: st.taskUntil > t, open: !!link, sent: false, probe: false, closed: null };
+    if (!r.task && st.taskUntil && t - st.taskUntil >= c.idleCloseMs) {
+      st.taskUntil = 0;
+      if (link && !st.inTurn) {
+        log(`keepawake: no task for ${Math.round(c.idleCloseMs / 1000)} s: closing the session`);
+        closeLink(); r.open = false; r.closed = "idle";
+      }
+      return r;
+    }
+    if (!link || !r.task || st.inTurn) return r;   // a turn has its own traffic and deadline
+    if (st.idleTimer) { clearTimeout(st.idleTimer); st.idleTimer = null; }
+    const rxIdle = t - link.lastActivityAt;
+    if (rxIdle >= c.rxDeadMs) {
+      log(`keepawake: no word from Muse for ${Math.round(rxIdle / 1000)} s: closing the session`);
+      closeLink(); r.open = false; r.closed = "silent";
+      return r;
+    }
+    if (c.keepaliveMs > 0 && t - (link.lastTxAt || 0) >= c.keepaliveMs) {
+      r.sent = link.keepalive();
+      if (!r.sent) { if (st.link === link) st.link = null; r.open = false; r.closed = "send failed"; return r; }
+      st.keepalives++;
+    }
+    if (rxIdle >= c.rxCheckMs && !st.probing) {
+      st.probing = true; st.probes++; r.probe = true;
+      link.probe(c.probeTimeoutMs).then(() => {}, (e) => {
+        st.probeFailures++;
+        // 9.1.25 review 2: a turn that started during the probe keeps its session (it has its own
+        // deadline, and a failed turn closes the session itself)
+        if (st.inTurn) { log(`keepawake: the session did not answer (${safeError(e)}); a turn is running, so it is left to the turn`); return; }
+        log(`keepawake: the session did not answer (${safeError(e)}): closing it`);
+        if (st.link === link) closeLink();
+      }).then(() => { st.probing = false; });
+    }
+    return r;
+  }
+
+  const saveWake = (w) => { try { storage.set(c.wakeKey, w); } catch (e) { /* the waits are kept in memory only */ } st.wakeRec = w; };
+  // 9.1.25 review: a stored wait is capped when read (a clock set back or a damaged record must not stop
+  // /vm/wake for hours): the floor at most WAKE_INTERVAL_MS x1.25 ahead, a VM's wait at most 3600 s x1.25.
+  // A record that was cut is saved again, so the cut wait counts down from then (not from every read).
+  const WAKE_FLOOR_CAP_MS = WAKE_INTERVAL_MS * 1.25, WAKE_UNTIL_CAP_MS = WAKE_LIMITED_MAX_MS * 1.25;
+  function capWake(w, t) {
+    let cut = false;
+    const vms = {};
+    const src = w.vms && typeof w.vms === "object" ? w.vms : {};
+    for (const k of Object.keys(src)) {
+      const e = src[k];
+      if (!e || typeof e !== "object") { cut = true; continue; }
+      const u0 = Number(e.until) || 0, l0 = Number(e.limited) || 0;
+      const until = Math.min(u0, t + WAKE_UNTIL_CAP_MS), limited = Math.max(0, Math.min(WAKE_LIMITED_MAX_MS, l0));
+      if (until !== e.until || limited !== (e.limited || 0)) cut = true;
+      vms[k] = { until, limited };
+    }
+    const f0 = Number(w.floor) || 0, floor = Math.min(f0, t + WAKE_FLOOR_CAP_MS);
+    if (floor !== (w.floor || 0)) cut = true;
+    const out = { floor, node: w.node, vms };
+    if (cut) { log("vm wake: a saved wait was too long or damaged: cut to the SDK's longest"); saveWake(out); }
+    return out;
+  }
+  const readWake = () => {
+    let w;
+    try { w = storage && storage.get(c.wakeKey); } catch (e) { return null; }
+    return w && typeof w === "object" ? capWake(w, now()) : null;
+  };
+
+  /**
+   * POST /vm/wake once, if the SDK's waits allow it. -> { sent, status, why?, waitS?, nextS? }. Never
+   * throws, never refreshes the token because of an answer, never logs a token or the VM id.
+   */
+  function wakeVm() {
+    if (st.waking) return st.waking;
+    const run = (async () => {
+      const t = now();
+      const id0 = identity();
+      if (!fetchFn || !id0 || id0.revoked || !id0.access_token) return { sent: false, status: null, why: "not paired" };
+      let rec = readWake() || st.wakeRec || null;
+      if (!rec || (rec.node && rec.node !== id0.node_id)) rec = { floor: 0, vms: {} }; // a new pairing: all waits go
+      if (t < (rec.floor || 0)) return { sent: false, status: null, why: "floor", waitS: Math.ceil((rec.floor - t) / 1000) };
+      let id;
+      try { id = await refresh(id0, false, 15000); } catch (e) { return { sent: false, status: null, why: "token" }; }
+      const root = apiRoot(id.api_url_v2, c.test);
+      let vmId = st.lastVm, listFailed = false;
+      if (!vmId) {
+        try {
+          const { vms } = await fetchVms(fetchFn, id.access_token, root, 15000);
+          const vm = selectVm(vms, id.preferred_vm_id);
+          vmId = vm ? vm.vm_id || vm.vm_name || null : null;
+        } catch (e) { vmId = null; listFailed = true; }
+        if (vmId) st.lastVm = vmId;
+      }
+      // 9.1.25 review 2: no VM (or the list failed): the floor is kept too, so the next look does not ask
+      // for the VM list again at once (wakeStep looks every 4-20 s)
+      if (!vmId) { saveWake({ floor: now() + jittered(WAKE_INTERVAL_MS, random), node: id.node_id, vms: Object.assign({}, rec.vms || {}) }); return { sent: false, status: null, why: listFailed ? "vm list failed" : "no vm" }; }
+      const key = fnv1a(vmId);
+      const e = rec.vms && rec.vms[key];
+      if (e && now() < e.until) return { sent: false, status: null, why: e.limited ? "limited" : "refused", waitS: Math.ceil((e.until - now()) / 1000) };
+      // the floor is kept before the request: a restart in the middle still waits
+      saveWake({ floor: now() + jittered(WAKE_INTERVAL_MS, random), node: id.node_id, vms: Object.assign({}, rec.vms || {}) });
+      const { status } = await wakeVmApi(fetchFn, id.access_token, root, vmId);
+      const out = wakeAnswer(rec, key, status, now(), random);
+      out.node = id.node_id;
+      saveWake(out);
+      st.wakes++; st.lastWake = { status, at: now() };
+      const e2 = out.vms[key];
+      const nextS = Math.round((Math.max(out.floor, e2 ? e2.until : 0) - now()) / 1000);
+      const words = status === null ? "no answer" : String(status);
+      const note = status === 401 || status === 403 ? " (refused: the server does not take device tokens for wake yet)" : status === 404 ? " (this Muse has no wake)" : "";
+      log(`vm wake: ${words}${note}, next not before +${nextS} s`);
+      return { sent: true, status, nextS };
+    })();
+    // every caller (also one that comes while this runs) gets the promise that never rejects
+    const p = run.catch(() => ({ sent: false, status: null, why: "error" }));
+    st.waking = p;
+    p.then(() => { if (st.waking === p) st.waking = null; });
+    return p;
+  }
+
   function status() {
     const id = identity();
     let kind = null;
@@ -451,6 +634,10 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
       identity_unsaved: !!st.unsaved,
       probes: st.probes,
       probe_failures: st.probeFailures,
+      keepawake: st.taskUntil > now(),
+      keepalives: st.keepalives,
+      wakes: st.wakes,
+      last_wake: st.lastWake,
       last: st.last,
     };
   }
@@ -465,6 +652,12 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
   return {
     setup, status, ask, unpair,
     close: closeLink,
+    hold, tick, wakeVm,
+    /** Open (or check) the Muse session ahead of a turn, so the turn does not wait for the handshake. */
+    warm: (ms = 20000) => {
+      if (!paired()) return Promise.resolve(false);
+      return ensureLink(now() + ms).then(() => { armIdle(); return true; }, (e) => { log(`warm-up failed: ${safeError(e)}`); return false; });
+    },
     /** Re-enable native stages after the kill switch tripped (a settings action, after a firmware fix). */
     resetNativeGuard: () => (guard ? guard.reset() : false),
     play: (mp3, o) => playMp3(platform, mp3, o),

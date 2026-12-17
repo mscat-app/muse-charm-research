@@ -64,6 +64,72 @@ JS_NAMES = [b'open', b'send', b'close', b'poll', b'pending', b'free', b'version'
 
 results = []
 
+# Optional pinned in-place patches inside the stock range (2026-12-17). Kept separately from the builder's table:
+# per site the VA, the stock instruction (capstone text), the patched instruction, and the instruction that must
+# follow (it re-sets or does not read the flags, so a 16-bit movs cannot leak flags into a later branch).
+FEATURE_SITES = {
+    'alwayson': [
+        (0x10087bea, 'ldrb r2, [r2]', 'movs r2, #0', 'cmp r2, #0'),
+        (0x10024bb0, 'ldrb r3, [r3]', 'movs r3, #0', 'cmp r3, #0'),
+        (0x100285ee, 'beq #0x100286ae', 'b #0x100286ae', None),
+        (0x100283d6, 'bne #0x100283f0', 'b #0x100283f0', None),
+        (0x100e6226, 'ldrb r3, [r5]', 'movs r3, #0', 'cbz r3, #0x100e6242'),
+    ],
+}
+FEATURE_WORDS = {   # (VA of a literal word, stock value, patched value, VA of its only pc-relative user, user text, next)
+    'heap900k': [(0x1015adb0, 768000, 921600, 0x1015ac1c, 'ldr r1, [pc, #0x190]', 'bl #0x101c3d3c')],
+}
+FEATURE_NAMES = sorted(set(FEATURE_SITES) | set(FEATURE_WORDS))
+
+
+def _ins(app, va, n=1):
+    md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS | CS_MODE_V8)
+    out = []
+    for i in md.disasm(app[va - VA:va - VA + 4 * n + 4], va):
+        out.append(i)
+        if len(out) == n:
+            break
+    return out
+
+
+def _txt(i):
+    return (i.mnemonic + ' ' + i.op_str).strip()
+
+
+def check_features(app, sapp, names):
+    """Checks every expected feature site; returns the set of file offsets these features may change."""
+    allowed = set()
+    for n in names:
+        for va, s_txt, p_txt, nxt in FEATURE_SITES.get(n, []):
+            o = va - VA
+            si, pi = _ins(sapp, va, 2), _ins(app, va, 2)
+            prev = [x for x in Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS | CS_MODE_V8).disasm(sapp[o - 8:o], va - 8)]
+            ok = (len(si) == 2 and len(pi) == 2 and si[0].size == pi[0].size == 2 and _txt(si[0]) == s_txt
+                  and _txt(pi[0]) == p_txt and app[o + 2:o + 6] == sapp[o + 2:o + 6]
+                  and (nxt is None or _txt(pi[1]) == nxt) and not any(x.mnemonic.startswith('it') for x in prev))
+            check('feature %s: %#x %r -> %r (halfword, not in an IT block%s)' % (n, va, s_txt, p_txt,
+                  ', followed by %r' % nxt if nxt else ''), ok,
+                  '%s -> %s' % (_txt(si[0]) if si else '?', _txt(pi[0]) if pi else '?'))
+            allowed |= {o, o + 1}
+        for va, sv, pv, user, utxt, nxt in FEATURE_WORDS.get(n, []):
+            o = va - VA
+            s_w, p_w = struct.unpack_from('<I', sapp, o)[0], struct.unpack_from('<I', app, o)[0]
+            ui = _ins(app, user, 2)
+            refs = []
+            for off in range(max(0, o - 4100), o, 2):       # every pc-relative load of this word (16- and 32-bit)
+                h = struct.unpack_from('<H', sapp, off)[0]
+                a = VA + off
+                if h >> 11 == 0b01001 and ((a + 4) & ~3) + (h & 0xff) * 4 == va:
+                    refs.append(a)
+                if h == 0xf8df and ((a + 4) & ~3) + (struct.unpack_from('<H', sapp, off + 2)[0] & 0xfff) == va:
+                    refs.append(a)
+            ok = (s_w == sv and p_w == pv and len(ui) == 2 and _txt(ui[0]) == utxt and _txt(ui[1]) == nxt
+                  and refs == [user] and va % 4 == 0)
+            check('feature %s: literal %#x %d -> %d, its only pc-relative user %#x %r then %r' % (n, va, sv, pv, user, utxt, nxt),
+                  ok, 'stock %d patched %d users %s' % (s_w, p_w, [hex(x) for x in refs]))
+            allowed |= set(range(o, o + 4))
+    return allowed
+
 
 def check(name, ok, info=''):
     results.append((name, bool(ok)))
@@ -399,6 +465,8 @@ def validate_temp_only(a, S, P):
     check('patched app: version string == %r (product number 88216 unchanged)' % want_ver[:-1].decode(),
           app[VERSION_STR:VERSION_STR + len(want_ver)] == want_ver, repr(app[VERSION_STR:VERSION_STR + 14]))
     allowed = set(range(*HDR_FIELDS)) | set(range(SYSTEST_REC + 4, SYSTEST_REC + 8)) | {VERSION_BYTE}
+    if A.expect_feature:
+        allowed |= check_features(app, sapp, A.expect_feature)
     diffs = [i for i in range(min(len(app), len(sapp))) if app[i] != sapp[i]]
     check('patched app: in the stock range only img_size/img_chksum/hdr_chksum (0x18..0x24) and '
           'system.test.require (0x26e1a8) differ; the rest of the change is the appended region >= 0x2dee80',
@@ -445,7 +513,11 @@ def main():
     ap.add_argument('--expect-version', choices=sorted(VERSIONS), default='1.77.0',
                     help='patched builds: expected version label (default 1.77.0 = lowered so WearPro offers stock)')
     ap.add_argument('--blob', help='with --temp-only --expect patched: the linked blob the appended region must equal')
+    ap.add_argument('--expect-feature', action='append', choices=FEATURE_NAMES,
+                    help='patched builds: also allow (and require) this pinned in-place patch; repeatable')
     a = ap.parse_args()
+    if a.expect_feature and (a.rollback or a.expect == 'stock'):
+        ap.error('--expect-feature only applies to patched builds')
     global A
     A = a
     S = open(a.stock, 'rb').read()
@@ -564,6 +636,8 @@ def main():
     check('patched app: version string == %r (product number 88216 unchanged)' % want_ver[:-1].decode(),
           app[VERSION_STR:VERSION_STR + len(want_ver)] == want_ver, repr(app[VERSION_STR:VERSION_STR + 14]))
     allowed = set(range(*HDR_FIELDS)) | set(range(SYSTEST_REC + 4, SYSTEST_REC + 8)) | {VERSION_BYTE}
+    if A.expect_feature:
+        allowed |= check_features(app, sapp, A.expect_feature)
     diffs = [i for i in range(len(sapp)) if app[i] != sapp[i]]
     check('app: vs stock only img_size/img_chksum/hdr_chksum and system.test.require changed in the stock range',
           len(app) >= len(sapp) and all(i in allowed for i in diffs), '%d bytes differ: %s' % (len(diffs), ','.join(hex(x) for x in diffs)))
