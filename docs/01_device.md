@@ -1,5 +1,7 @@
 # 01. 機体と OS（調べてわかったこと）
 
+**日本語** | [English](en/01_device.md)
+
 対象：DT NO.1「DT Ultra 4 Pro」、ファームウェア 1.77.1（OTA ファイル名 `ota_C191_D2_V1_77_1.bin`）。
 
 | 項目 | 内容 |

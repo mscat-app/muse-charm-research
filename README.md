@@ -36,6 +36,13 @@ DT NO.1「DT Ultra 4 Pro」（Actions ATS3085S / Zephyr + Glyphix）を研究用
 - 残っている大きな問題は 2 つです。Muse 本体が眠ると起こせないこと（[16](docs/16_muse_sleep.md)）と、2〜3 回目の録音でアプリが落ちること（[17](docs/17_watch_findings.md)）。
 - 9.1.24〜9.1.25 の変更（息つぎで切る、合図、/vm/wake、質問の預かり）は Mac の試験に合格し、時計での確認はこれからです。
 
+## この時計を持っていなくても使えるもの
+| こんな人に | 使えるもの |
+|---|---|
+| Muse（Meta）につなぐ機器を作る人 | Muse 本体（VM）が眠る問題のまとめと、公式 SDK の合図（keepalive）の仕組み（[16](docs/16_muse_sleep.md)）<br>SDK の手順を素の JavaScript に移したもの（`app/inwatch/js`）。Noise の暗号も JS だけで書き、BigInt のない古い QuickJS でも動きます。Node の上で、偽の Muse を相手に試験できます<br>Mac でつなぐブリッジ（`app/gadget`、[09](docs/09_muse_gadget.md)）と、クラウド中継（`app/cloud`、Cloudflare Workers） |
+| 同じチップ（Actions ATS3085S）の別の時計をいじる人 | 修理モードからの全体バックアップと戻し方（[13](docs/13_recovery.md)）<br>文字盤の形式の読み書き（[08](docs/08_watchface_format.md)、`app/watchface`）<br>Glyphix の落とし穴（[03](docs/03_glyphix_notes.md)）、メモリ・音量・画面の常時表示（[17](docs/17_watch_findings.md)） |
+| WearPro でつなぐ Glyphix の時計を使う人 | 時計のアプリに入れたスクリプトを、iPhone の WearPro の中で動かす方法（[14](docs/14_phone_route.md)） |
+
 ## 中身
 ```
 docs/        調べてわかったこと（機体・OS、入れ方、落とし穴、声、文字盤…）

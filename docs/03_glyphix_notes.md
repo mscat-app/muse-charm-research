@@ -1,5 +1,7 @@
 # 03. Glyphix アプリを作るときの落とし穴（実機で確認）
 
+**日本語** | [English](en/03_glyphix_notes.md)
+
 開発ツール：glyphix-cli（`gx build -d generic-watch-368x448 -f`）。エミュレーターあり。
 
 ## 表示

@@ -59,7 +59,7 @@ What we learned on the DT Ultra 4 Pro (firmware 1.77.1) while building the Muse 
   trace, wasting CPU. Fixed to 0.
 - Walking speed is now even; small idle motions (glancing, shifting weight, turning) and ease-in-out were added.
 - Murmurs (yawn, hello, work, done, wake: 5 kinds) can be turned off in the panel; replies and tap reactions still speak.
-- `@system.schedule` jobs run at most once a minute ([10_resident](../10_resident.md), ja).
+- `@system.schedule` jobs run at most once a minute ([10_resident](10_resident.md)).
 
 ## 6. Auto-test bench (Mac)
 So the same test can be repeated with nobody at the watch: `app/tools/watch_log_server.py`.

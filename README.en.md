@@ -11,9 +11,8 @@ and answers when called. The research device is the DT NO.1 "DT Ultra 4 Pro"
 > ⚠️ Use at your own risk. Some procedures write to hidden areas of the watch. Only try them on a watch you can afford to break.
 > No vendor firmware, vendor apps, API keys, Apple voices or character photos are included.
 
-Most documents are in Japanese. The recovery work, which is likely to be the most useful to others working on
-ATS3085S watches, is also available in English: **[docs/en/13_recovery.md](docs/en/13_recovery.md)**.
-Documents 14-17 (route A, voice streaming, Muse's sleeping VM, watch findings) are in both languages.
+Every document is in both Japanese and English (English versions are in [docs/en/](docs/en/)).
+If you work on another ATS3085S watch, start with the recovery work: **[docs/en/13_recovery.md](docs/en/13_recovery.md)**.
 
 ## Where it stands (2026-12-17)
 - Watch -> iPhone (a script inside WearPro) -> Muse works with no Mac. Text and voice start about 20 s after you stop speaking.
@@ -21,20 +20,27 @@ Documents 14-17 (route A, voice streaming, Muse's sleeping VM, watch findings) a
   and the app crashes on the 2nd or 3rd recording ([17](docs/en/17_watch_findings.md)).
 - The 9.1.24-9.1.25 changes (cutting in pauses, keepalive, /vm/wake, held questions) pass the Mac tests; checking them on the watch is next.
 
+## Useful even without this watch
+| If you are… | What you can use |
+|---|---|
+| building a gadget for Muse (Meta) | Why Muse's VM falls asleep and how the official SDK's keepalive works ([16](docs/en/16_muse_sleep.md))<br>The SDK protocol ported to plain JavaScript (`app/inwatch/js`). Noise crypto is pure JS too and runs on old QuickJS without BigInt. It can be tested on Node against a fake Muse<br>A Mac bridge (`app/gadget`, [09](docs/en/09_muse_gadget.md)) and a cloud relay (`app/cloud`, Cloudflare Workers) |
+| working on another watch with the same chip (Actions ATS3085S) | Full backup and restore from recovery mode ([13](docs/en/13_recovery.md))<br>Reading and writing the watch-face format ([08](docs/en/08_watchface_format.md), `app/watchface`)<br>Glyphix pitfalls ([03](docs/en/03_glyphix_notes.md)); memory, volume and always-on display ([17](docs/en/17_watch_findings.md)) |
+| using a Glyphix watch that pairs through WearPro | Running a script bundled with the watch app inside WearPro on the iPhone ([14](docs/en/14_phone_route.md)) |
+
 ## Status
 | | What | Doc |
 |---|---|---|
 | ✅ | **Read and write the eMMC from ADFU (recovery mode) and take a verified full backup** (a safety net before any OS change; found and fixed why the public loader cannot reach this watch's eMMC) | **[13_recovery (English)](docs/en/13_recovery.md)** |
-| ✅ | Install your own app over USB (by replacing an existing app) | [02_install](docs/02_install.md) (ja) |
-| ✅ | Build character parts from photos and have the character live on the watch (walking with perspective, napping, working…) | [04_character_and_aod](docs/04_character_and_aod.md) (ja) |
-| ✅ | Play the character's voice (fixed lines) | [03_glyphix_notes](docs/03_glyphix_notes.md) (ja) |
-| 🔬 | Talk to it: the Mac transcribes, writes a reply and answers in the character's voice (end to end in the emulator) | [06_voice_pipeline](docs/06_voice_pipeline.md) (ja) |
-| 🔬 | Connect to the real Muse (Meta) as a "Muse gadget" | [09_muse_gadget](docs/09_muse_gadget.md) (ja) |
-| 🔬 | Stay resident (comes back every minute after being closed; confirmed in the emulator) | [10_resident](docs/10_resident.md) (ja) |
-| 🔬 | Watch-face format decoded (all 28 built-in faces fully reproduced; generates an animated Muse face and an always-on version) | [08_watchface_format](docs/08_watchface_format.md) (ja) |
-| ❌ | Call Muse from the watch's AI (Siri) button | [07_siri_ai_button](docs/07_siri_ai_button.md) (ja) |
-| 🔬 | Routes to make only the "brain" the real Muse (no Mac, cloud relay…) and earlier attempts by others | [11_brain_routes](docs/11_brain_routes.md) (ja) |
-| 🧪 | Move the relay into the watch (a small OS addition; verified on a PC and in the emulator, not yet written to a watch) | [12_inwatch_relay](docs/12_inwatch_relay.md) (ja) |
+| ✅ | Install your own app over USB (by replacing an existing app) | [02_install](docs/en/02_install.md) |
+| ✅ | Build character parts from photos and have the character live on the watch (walking with perspective, napping, working…) | [04_character_and_aod](docs/en/04_character_and_aod.md) |
+| ✅ | Play the character's voice (fixed lines) | [03_glyphix_notes](docs/en/03_glyphix_notes.md) |
+| 🔬 | Talk to it: the Mac transcribes, writes a reply and answers in the character's voice (end to end in the emulator) | [06_voice_pipeline](docs/en/06_voice_pipeline.md) |
+| 🔬 | Connect to the real Muse (Meta) as a "Muse gadget" | [09_muse_gadget](docs/en/09_muse_gadget.md) |
+| 🔬 | Stay resident (comes back every minute after being closed; confirmed in the emulator) | [10_resident](docs/en/10_resident.md) |
+| 🔬 | Watch-face format decoded (all 28 built-in faces fully reproduced; generates an animated Muse face and an always-on version) | [08_watchface_format](docs/en/08_watchface_format.md) |
+| ❌ | Call Muse from the watch's AI (Siri) button | [07_siri_ai_button](docs/en/07_siri_ai_button.md) |
+| 🔬 | Routes to make only the "brain" the real Muse (no Mac, cloud relay…) and earlier attempts by others | [11_brain_routes](docs/en/11_brain_routes.md) |
+| 🧪 | Move the relay into the watch (a small OS addition; verified on a PC and in the emulator, not yet written to a watch) | [12_inwatch_relay](docs/en/12_inwatch_relay.md) |
 | ✅ | **Talk to the real Muse with no Mac (route A)**: a small script bundled with the watch app runs inside WearPro on the iPhone and connects to Muse directly (first conversation on the real watch on 2026-12-15) | [14_phone_route](docs/en/14_phone_route.md) |
 | 🔬 | Shorter voice waits: send while recording (handover 1.7 s after recording stops), play the reply in pieces, cut in pauses | [15_voice_streaming](docs/en/15_voice_streaming.md) |
 | 🔬 | When Muse's VM falls asleep: the official keepalive, /vm/wake (not yet accepted by the server), holding the question while it sleeps | [16_muse_sleep](docs/en/16_muse_sleep.md) |
@@ -59,7 +65,7 @@ app/inwatch/recovery/  ADFU tools: read-only dumper with a strict command allow-
 
 ## The device and OS (FAQ)
 This watch does not run Linux. It runs **Glyphix** (a JavaScript app runtime) on **Zephyr RTOS**.
-Details in [01_device](docs/01_device.md) (ja).
+Details in [01_device](docs/en/01_device.md).
 
 ## Acknowledgements
 This work was only possible because people who took on watches with the same chip before me published

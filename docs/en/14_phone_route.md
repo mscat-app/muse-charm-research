@@ -8,7 +8,7 @@ Muse, putting the voice together) happens on the iPhone; the watch only records,
 Code: `app/phone/muse_phone_tail.js` and `app/logic/life.js`.
 
 ## Why
-- Running the Muse SDK inside the watch ([12_inwatch_relay](../12_inwatch_relay.md), ja) worked for short questions.
+- Running the Muse SDK inside the watch ([12_inwatch_relay](12_inwatch_relay.md)) worked for short questions.
 - Longer questions (close to 5 s, 70-80 KB) crashed the app every time sending started. The likely cause is the watch's
   768 KB JS heap holding the voice and the request body at once ([17_watch_findings](17_watch_findings.md)).
 - The watch store's translate app is built the same way: watch-side JS plus an `assets/server.jsc` that runs on the

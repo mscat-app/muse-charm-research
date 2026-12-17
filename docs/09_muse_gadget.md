@@ -1,5 +1,7 @@
 # 09. 本物の Muse につなぐ（Muse Gadgets SDK）
 
+**日本語** | [English](en/09_muse_gadget.md)
+
 Meta の Muse には、外部の機器を「ガジェット」としてつなぐ公式 SDK がある（`facebookincubator/muse-gadget-sdk`、Apache-2.0）。
 
 ## ガジェットは 2 種類

@@ -1,5 +1,7 @@
 # 08. 文字盤ファイルの形式（解読と自作）
 
+**日本語** | [English](en/08_watchface_format.md)
+
 内蔵の文字盤（ファームウェアの `c####_res`）と常時表示用（`ic####_res`）の全 28 ファイルを解析した。
 先行研究 `dipcore/unpack_clock_res`（XDA の ATS3085S Watchface Editor）を土台にし、**独自の読み書きツール `app/watchface/dtres.py` で 28 ファイルすべてをバイト単位で完全に再現（読み込み → 書き出しで同一）できた**。
 
