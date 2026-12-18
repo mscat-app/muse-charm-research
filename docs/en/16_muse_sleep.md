@@ -55,7 +55,7 @@ Official devices send a keepalive only while they are in use, and close the sess
   invalidates the old refresh token; losing it loses the pairing).
 - It will work from the day Meta starts accepting it. Today it only leaves one 403 in the log every 10 minutes.
 
-## What this project does (9.1.24-9.1.25; unit tests pass on the Mac, not yet confirmed on the real watch)
+## What this project does (9.1.24-9.1.25; items 1, 2, 4 and 6 confirmed on the real watch, results in [20](20_speed_and_stability.md))
 1. **Keepalive**: `websocketfactory` on the iPhone cannot send WebSocket pings, so we send what the official Bluetooth
    build sends: an empty BodyChunk every 15 s (38 bytes per message including encryption). After 60 s with nothing
    received, check with `GET /api/gadget/me`; after 150 s, close. Close 20 s after the last task.
@@ -68,7 +68,8 @@ Official devices send a keepalive only while they are in use, and close the sess
    The watch says: talk to Muse once in the iPhone Muse app.
 5. **Do not restart the iPhone script when Muse is asleep** (the logs showed it does not help and wastes about 10 s).
    When WearPro does not answer, a different hint is shown: open WearPro once.
-6. **Try /vm/wake** with the waiting rules above.
+6. **Try /vm/wake** with the waiting rules above. On the real watch it was refused with 401 too (the server does not take
+   a gadget's token for waking yet).
 
 ## Not done
 - Keeping the VM awake around the clock (for example a Mac or cloud service that never disconnects): battery and server

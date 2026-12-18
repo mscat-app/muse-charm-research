@@ -130,6 +130,24 @@ export function b64Encode(b) {
   return parts.join("");
 }
 
+let B64R = null;
+/** Strict base64 (RFC 4648, "=" padding optional) -> Uint8Array; null when the text is not base64. */
+export function b64Decode(s) {
+  if (!B64R) { B64R = new Int16Array(128).fill(-1); for (let i = 0; i < 64; i++) B64R[B64.charCodeAt(i)] = i; }
+  let n = s.length;
+  while (n > 0 && s.charCodeAt(n - 1) === 61) n--;   // "="
+  if (s.length - n > 2 || n % 4 === 1) return null;
+  const out = new Uint8Array((n * 3) >> 2);
+  let o = 0, acc = 0, bits = 0;
+  for (let i = 0; i < n; i++) {
+    const c = s.charCodeAt(i), v = c < 128 ? B64R[c] : -1;
+    if (v < 0) return null;
+    acc = ((acc << 6) | v) & 0xffffff; bits += 6;
+    if (bits >= 8) { bits -= 8; out[o++] = (acc >> bits) & 255; }
+  }
+  return o === out.length ? out : out.subarray(0, o);
+}
+
 /**
  * JSON bytes of obj (pyJson, ASCII) with the string value `marker` replaced by the base64 of `data`,
  * written straight into one Uint8Array: no base64 string and no JSON copy of it (the watch's JS heap

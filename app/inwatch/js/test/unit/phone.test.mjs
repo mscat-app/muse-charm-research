@@ -46,7 +46,7 @@ function phoneWorld(opts = {}) {
     console: { log: () => {} }, setTimeout, clearTimeout, setInterval, clearInterval, Date, Math, JSON, Promise,
     Uint8Array, Uint16Array, Int16Array, Uint32Array, Int32Array, DataView, ArrayBuffer, Error, TypeError, RangeError, Object, Array, String, Number, Map, Set, Symbol, RegExp, Boolean, parseInt, isNaN,
     require: (n) => { if (!(n in mods)) throw new Error("invalid module " + n); return mods[n]; },
-    __MUSE_PHONE_TEST__: { rateOk: opts.rateOk, rateA: opts.rateA, pieceFiles: opts.pieceFiles || (opts.rateA ? 64 : 0), switchMs: opts.switchMs, log: (l) => logs.push(l), config: { turnTimeoutMs: 20000, linkIdleMs: 300, test: { apiBase: "http://127.0.0.1:9", noiseBase: "ws://127.0.0.1:9" } } },
+    __MUSE_PHONE_TEST__: { stressMp3: opts.stressMp3, speak: opts.speak, voicemsg: opts.voicemsg, rateOk: opts.rateOk, rateA: opts.rateA, pieceFiles: opts.pieceFiles || (opts.rateA ? 64 : 0), switchMs: opts.switchMs, log: (l) => logs.push(l), config: { turnTimeoutMs: 20000, linkIdleMs: 300, test: { apiBase: "http://127.0.0.1:9", noiseBase: "ws://127.0.0.1:9" } } },
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -341,4 +341,102 @@ test("phone: a Xing/Info frame at the start of the voice is left out of piece 0"
   const pieces = await piecesOf(w, "g3");
   assert.equal(Buffer.compare(pieces[0].bytes, Buffer.from(mp3.subarray(144, 144 + pieces[0].bytes.length))), 0, "piece 0 starts at frame 1");
   assert.ok(w.logs.some((l) => /starts with a Info frame/.test(l)));
+});
+
+async function askVoice(w, id) {
+  await w.next("status");
+  w.send({ t: "ident", id: IDENT, rand: RAND });
+  await w.next("ident_ok");
+  const wav = wavFromPcm(new Uint8Array(8000 * 2 * 2).map((_, i) => (i * 7) & 255), { rate: 8000 });
+  w.send({ t: "vstart", id, rate: 8000, bytes: wav.length, parts: 1 });
+  w.send({ t: "vpart", id, i: 0, b64: Buffer.from(wav).toString("base64") });
+  w.send({ t: "vend", id });
+}
+
+test("phone 9.1.31: with the Mac there, Muse gives the text only and the sheep's voice (Kyoko) is pushed", async () => {
+  const kmp3 = syntheticMp3(400);
+  const asked = [];
+  const w = phoneWorld({ speak: (t) => { asked.push(t); return new Uint8Array(kmp3); } });
+  await askVoice(w, "k1");
+  const tx = await w.next("answer_text", 20000);
+  assert.equal(tx.text, REPLY_TEXT);
+  const a = await w.next("answer", 20000);
+  assert.equal(a.audio, true);
+  assert.deepEqual(asked, [REPLY_TEXT], "the Mac is asked once, with the answer text");
+  let bytes = 0, last = false;
+  while (!last) { const p = await w.next("audio_part", 20000); bytes += p.bytes; last = p.last; }
+  const logs = w.logs.join("\n");
+  assert.match(logs, /the sheep's voice \(Kyoko, made on the Mac\); Muse gives the text only/);
+  assert.match(logs, /kyoko k1: \d+ bytes after \d+ ms/);
+  assert.ok(!logs.includes(REPLY_TEXT), "the answer text is not in the log");
+  assert.ok(bytes > kmp3.length * 0.8 && bytes <= kmp3.length, "the pieces are the Kyoko MP3: " + bytes + " of " + kmp3.length);
+});
+
+test("phone 9.1.36: Muse's voice message is pushed as the reply voice in growing pieces, its ID3 tag left out", async () => {
+  const vmp3 = syntheticMp3(750);   // about 108 KB, like the real one (2026-12-18; that one is 128 kbps)
+  assert.ok(vmp3.length > 90000, "a voice message about as long as a real one: " + vmp3.length);
+  const tag = new Uint8Array(30); tag.set([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 20]);
+  const file = new Uint8Array(tag.length + vmp3.length); file.set(tag); file.set(vmp3, tag.length);
+  let asked = 0;
+  const w = phoneWorld({ voicemsg: () => { asked++; return file; } });
+  await askVoice(w, "v1");
+  const tx = await w.next("answer_text", 20000);
+  assert.equal(tx.text, REPLY_TEXT);
+  const a = await w.next("answer", 20000);
+  assert.equal(a.audio, true);
+  assert.equal(asked, 1);
+  let bytes = 0, last = false;
+  while (!last) { const p = await w.next("audio_part", 20000); bytes += p.bytes; last = p.last; }
+  const logs = w.logs.join("\n");
+  assert.match(logs, /Muse's voice-message voice \(the watch robot voice\); Muse is asked to send one with the answer/);
+  assert.match(logs, /voicemsg v1: a 30-byte ID3 tag left out/);
+  const plan = logs.match(/voicemsg v1: (\d+) pieces \(([\d+]+) bytes\)/);
+  assert.ok(plan, "the pieces are planned");
+  const sizes = plan[2].split("+").map(Number);
+  assert.equal(sizes.length, Number(plan[1]));
+  // 48 kbps here: 30 KB is 5 s, during which (5 - 0.7) s * 26 KB/s can be pushed, so the rest goes whole
+  assert.ok(sizes.length >= 2, "a long voice message goes in 2 or more pieces: " + plan[2]);
+  assert.ok(sizes.slice(1, -1).every((n, i) => n <= Math.max(16000, (sizes[i] / 6000 - 0.7) * 26000) * 1.15), "each piece fits in the time the one before plays: " + plan[2]);
+  assert.ok(sizes[0] <= 30000, "the first piece is small: " + sizes[0]);
+  assert.ok(!logs.includes(REPLY_TEXT), "the answer text is not in the log");
+  assert.ok(bytes > vmp3.length * 0.8 && bytes <= vmp3.length, "the pieces are the voice message: " + bytes + " of " + vmp3.length);
+});
+
+test("phone 9.1.35: no voice message -> said in the log, the answer still comes", async () => {
+  const w = phoneWorld({ voicemsg: () => { throw new Error("no voice message within 30 s"); } });
+  await askVoice(w, "v2");
+  await w.next("answer_text", 20000);
+  const a = await w.next("answer", 20000);
+  assert.equal(a.audio, false);
+  assert.match(w.logs.join("\n"), /voicemsg v2: no voice message within 30 s; text only/);
+});
+
+test("phone 9.1.31: the Mac fails -> the text only, no voice", async () => {
+  const w = phoneWorld({ speak: () => { throw new Error("mac speak 500"); } });
+  await askVoice(w, "k2");
+  await w.next("answer_text", 20000);
+  const a = await w.next("answer", 20000);
+  assert.equal(a.audio, false);
+  assert.match(w.logs.join("\n"), /kyoko k2 failed: mac speak 500 \(text only\)/);
+});
+
+test("phone 9.1.46: a stress run sends the test reply through the reply pieces, round after round, asking nobody", async () => {
+  const smp3 = syntheticMp3(120);
+  const w = phoneWorld({ stressMp3: new Uint8Array(smp3) });
+  await w.next("status");
+  w.send({ t: "ident", id: IDENT, rand: RAND });
+  await w.next("ident_ok");
+  const T = w.ctx.__MUSE_PHONE_TEST__;
+  T.stressRun({ id: "s1", n: 2, gapS: 2 });
+  const s1 = await w.next("stress", 5000);
+  assert.equal(s1.k, 1); assert.equal(s1.n, 2);
+  const tx = await w.next("answer_text", 8000);
+  assert.equal(tx.id, s1.id); assert.equal(tx.text, "テスト 1/2");
+  let bytes = 0, last = false;
+  while (!last) { const p = await w.next("audio_part", 20000); assert.equal(p.id, s1.id); bytes += p.bytes; last = p.last; }
+  assert.ok(bytes > smp3.length * 0.8 && bytes <= smp3.length, bytes + " of " + smp3.length);
+  const logs = w.logs.join("\n");
+  assert.match(logs, /stress s1: 2 rounds of a \d+-byte test reply/);
+  assert.match(logs, /stress s1: round 1 of 2/);
+  assert.ok(!/md \[museDirect\] turn: sending/.test(logs), "Muse is not asked");
 });

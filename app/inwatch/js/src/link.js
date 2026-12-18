@@ -75,8 +75,11 @@ export class MessageDecoder {
 
 // encodeURIComponent leaves exactly A-Za-z0-9 and -_.!~*'() alone, like the SDK's
 // quote(vm_id, safe="-_.!~*'()").
-export function noiseUrl(base, vmId) {
-  return `${base}${NOISE_PATH}?vm_id=${encodeURIComponent(vmId)}`;
+// appId (the realtime voice call's "hatch-web"): the VM takes the app identity of every request on the
+// connection from the upgrade's app_id and drops a per-request x-app-id (esp32 muse_chat_session.cpp
+// open_ws, Kconfig MUSE_REALTIME_VOICE_APP_ID); without it a call is refused.
+export function noiseUrl(base, vmId, appId = null) {
+  return `${base}${NOISE_PATH}?vm_id=${encodeURIComponent(vmId)}${appId ? "&app_id=" + encodeURIComponent(appId) : ""}`;
 }
 
 export class HttpStreamError extends Error {
@@ -160,9 +163,12 @@ class Stream {
  * timing (filled in by open()): { ws_open_ms, handshake_ms, register_ms }
  * userAgent: optional User-Agent for the WebSocket upgrade (the SDK sends musegadget/<version> ...)
  * openTimeoutMs: cap for the WebSocket open; open({ deadline }) also bounds every stage by the turn deadline
+ * register: false opens a voice-only session (linux LinkSession(register_device=False), the esp32 voice
+ *   session): no control stream and no link.register; it is alive from the end of the handshake
+ * appId: the x-app-id header value (default APP_ID); the VM itself goes by the upgrade URL's app_id
  */
 export class LinkSession {
-  constructor({ url, vmToken, device, connect, provider, log = () => {}, handshakeTimeoutMs = 20000, openTimeoutMs = 20000, userAgent = null, onInvokeRefused = () => {}, noiseKeys = null }) {
+  constructor({ url, vmToken, device, connect, provider, log = () => {}, handshakeTimeoutMs = 20000, openTimeoutMs = 20000, userAgent = null, onInvokeRefused = () => {}, noiseKeys = null, register = true, appId = null }) {
     this.onInvokeRefused = onInvokeRefused;
     this.url = url; this.vmToken = vmToken; this.device = device; this.connect = connect; this.log = log;
     this.provider = provider; this.noiseKeys = noiseKeys;
@@ -177,12 +183,13 @@ export class LinkSession {
     this.timing = {};
     this.inlineMax = MAX_INLINE_REQUEST_BYTES; this.chunkBytes = REQUEST_CHUNK_BYTES;
     this.registeredAt = null;
+    this.registerDevice = register !== false; this.appId = appId || APP_ID; this.openedAt = null;
   }
 
-  get alive() { return !this.closed && this.registeredAt != null; }
+  get alive() { return !this.closed && (this.registeredAt != null || (!this.registerDevice && this.openedAt != null)); }
 
-  /** When the VM was last heard from (ms epoch): the newest decrypted frame or the registration. */
-  get lastActivityAt() { return Math.max(this.lastRxAt || 0, this.registeredAt || 0); }
+  /** When the VM was last heard from (ms epoch): the newest decrypted frame, the registration or (no register) the open. */
+  get lastActivityAt() { return Math.max(this.lastRxAt || 0, this.registeredAt || 0, this.openedAt || 0); }
 
   /**
    * open({ deadline, pinRemoteStatic }): WebSocket, Noise XX, link.register. With pinRemoteStatic
@@ -293,6 +300,7 @@ export class LinkSession {
     this.timing.handshake_ms = Date.now() - th;
     for (const m of inbox.splice(0)) this._receive(m);
     this.log("noise session established");
+    if (!this.registerDevice) { this.openedAt = Date.now(); return this; }   // voice-only: no control stream
     const tr = Date.now();
     try {
       const budget = left(this.handshakeTimeoutMs, "link.register");
@@ -441,7 +449,7 @@ export class LinkSession {
   // ---- requests --------------------------------------------------------------
 
   headers(extra = []) {
-    return [...extra, { key: "x-request-id", value: uuid4(this.provider) }, { key: "x-app-id", value: APP_ID }];
+    return [...extra, { key: "x-request-id", value: uuid4(this.provider) }, { key: "x-app-id", value: this.appId }];
   }
 
   /**
@@ -475,6 +483,35 @@ export class LinkSession {
       }
     }
     return { stream, sid, service };
+  }
+
+  /**
+   * A long-lived request whose body stays open (the realtime voice call's media stream, esp32
+   * muse_session_call_open(media=true)): `body` goes in the request frame with end_body false, as the
+   * esp32 client sends its admission record. The response has no size cap (maxBytes Infinity) unless one
+   * is given; body chunks go to onData as they come.
+   *   -> { stream, sid, service, send(bytes) (split at chunkBytes), halfClose(), reset(reason) }
+   * send/halfClose are synchronous (each encryption takes its nonces in call order) and return promises.
+   */
+  async openDuplex(method, path, { body = EMPTY, headers = [], service = "daemon", maxBytes = Infinity, onData } = {}) {
+    if (this.closed) throw new Error("Muse session is not connected");
+    if (body.length > this.inlineMax) throw new Error("the first body of a duplex request must fit in one message");
+    const stream = new Stream(maxBytes, onData || (() => {}));
+    let sid;
+    await this._send(() => {
+      const r = this.transport.httpRequest(method, path, { body, service, headers, endBody: false });
+      sid = r.stream_id; this.streams.set(sid, stream);
+      return r.frames;
+    });
+    const send = (data) => this._send(() => {
+      let frames = [];
+      for (let off = 0; off < data.length; off += this.chunkBytes) {
+        frames = frames.concat(this.transport.bodyChunk(sid, data.subarray(off, off + this.chunkBytes), { service, endBody: false }));
+      }
+      return frames;
+    });
+    const halfClose = () => this._send(() => this.transport.bodyChunk(sid, EMPTY, { service, endBody: true }));
+    return { stream, sid, service, send, halfClose, reset: (reason = "call ended") => this.reset(sid, service, reason) };
   }
 
   async reset(sid, service = "daemon", reason = "consumer closed") {

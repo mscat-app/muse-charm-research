@@ -13,6 +13,11 @@
 //   md.status()                   -> { paired, revoked, node_id, session_open, ... }
 //   await md.ask({ text })        -> { heard, text, mp3: ArrayBuffer|null, ms, timing }
 //   await md.ask({ wav })         (wav: ArrayBuffer | Uint8Array RIFF/WAVE, <= 2 MiB)
+//   await md.call(wav, opts)      one realtime voice call with that question (voice_call.js): a second,
+//                                 voice-only Noise session (app_id=hatch-web, no link.register) ->
+//                                 { live, reason, audioMs, text, heard, endConfirmed, timing, ... };
+//                                 opts.onEvent(type), opts.onAudio(Int16Array 24 kHz), opts.onText(text, {role, final});
+//                                 rejects before live with { status, asleep, beforeLive: true }
 //   await md.play(mp3)            -> playback handle (tts.js playFile)
 //   md.close(); md.unpair()
 //   9.1.25 keep awake (the SDK's BLE keepalive, zephyr mg_vm_link.c / esp32 noise_control):
@@ -56,6 +61,7 @@ import { pickConnector } from "./ws_adapters.js";
 import { createAutoCryptoProvider, unwrapNativeModule } from "./crypto_provider.js";
 import { concatList, toU8 } from "./bytes.js";
 import { playMp3 } from "./tts.js";
+import { runVoiceCall, parseWav, CallError, CALL_APP_ID, ASLEEP_RE as CALL_ASLEEP_RE } from "./voice_call.js";
 
 export const VERSION = "0.2.0"; // museDirect itself; link.register carries the SDK version (SDK_VERSION)
 const NODE_ID_RE = /^[a-z]+-[0-9a-f]{6}$/;
@@ -310,12 +316,12 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
     try { return await st.connecting; } finally { st.connecting = null; }
   }
 
-  async function connect(deadline = Infinity) {
+  /** Token refresh, fetch_vms, the VM choice (connect() and call()): -> { id, vm, left(cap) }. */
+  async function pickVm(deadline = Infinity) {
     if (!fetchFn) throw new Error("platform.fetch is missing");
     if (weakRng && !testMode && !c.allowWeakRng) {
       throw new Error("no hardware RNG: refusing to make Noise keys for the real Muse from the fallback-weak RNG (needs the patched firmware's TRNG; config.allowWeakRng is for development only)");
     }
-    if (st.link) { st.link.close(); st.link = null; }
     const left = (cap) => {
       const l = deadline - now();
       if (l <= 0) throw new Error("turn deadline reached while connecting");
@@ -343,6 +349,12 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
       for (const k of Object.keys(vm)) { const v = vm[k]; if (/token|auth|secret|key|id$|_id|url|host|name/i.test(k)) continue; if (typeof v === "boolean" || typeof v === "number" || (typeof v === "string" && v.length <= 24 && !/^[A-Za-z0-9_-]{16,}$/.test(v))) words[k] = v; }
       log(`VM picked (${(vms || []).length} listed): ${JSON.stringify(words).slice(0, 240)}`);
     } catch (e) { /* only a log line */ }
+    return { id, vm, left };
+  }
+
+  async function connect(deadline = Infinity) {
+    if (st.link) { st.link.close(); st.link = null; }
+    const { id, vm } = await pickVm(deadline);
     const t = getTransport();
     const link = new LinkSession({
       url: noiseUrl(noiseBase(id.noise_host, c.test, c.noiseRelay), vm.vm_id || vm.vm_name),
@@ -417,6 +429,7 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
       if (st.idleTimer) { clearTimeout(st.idleTimer); st.idleTimer = null; }
       const outputModality = opts.outputModality || c.outputModality;
       const sendOpts = { sessionId: c.sessionId, outputModality, device: c.device };
+      if (input.kind === "wav" && typeof opts.message === "string" && opts.message.trim()) sendOpts.message = opts.message; // a note sent with the voice
       const send = input.kind === "wav" ? () => link.sendVoice(input.wav, sendOpts) : () => link.sendChat(heard, sendOpts);
       const tw = now();
       log(`turn: sending ${input.kind === "wav" ? "voice (" + input.wav.byteLength + " bytes)" : "text"}`);
@@ -445,7 +458,7 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
       }
       timing.total_ms = now() - t0;
       st.last = { ok: true, at: now(), timing };
-      return { heard, text, mp3, ms, timing };
+      return { heard, text, mp3, ms, timing, ids };
     } catch (e) {
       const err = new Error(safeError(e));
       timing.total_ms = now() - t0;
@@ -476,6 +489,81 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
     } catch (e) { return Promise.reject(e); }
     st.turns++;
     const job = st.chain.then(() => runTurn(parsed, opts));
+    st.chain = job.catch(() => {});
+    return job;
+  }
+
+  // ---- the realtime voice call probe (voice_call.js) ------------------------------------------
+
+  /**
+   * call(wav, opts): one realtime voice call with this question, on a second Noise session of its own
+   * (upgrade URL &app_id=hatch-web, no link.register: the linux SDK's voice-only LinkSession). The
+   * control session (st.link) is not touched. Runs in the turn chain (one turn or call at a time).
+   * opts: onEvent, onAudio, onText, connectTimeoutMs (30 s) and voice_call.js's limits (limitMs 25 s, ...).
+   * Rejects before live with CallError { status, asleep, beforeLive: true }.
+   */
+  async function runCall(wav, opts) {
+    const t0 = now();
+    const deadline = t0 + (opts.connectTimeoutMs || 30000);
+    let link = null;   // st.inTurn stays as it is: the control session keeps its keepalive during a call
+    try {
+      let picked;
+      try { picked = await pickVm(deadline); }
+      catch (e) { const m = safeError(e); throw new CallError(`the call could not start: ${m}`, { asleep: CALL_ASLEEP_RE.test(m) }); }
+      const { id, vm } = picked;
+      const t = getTransport();
+      link = new LinkSession({
+        url: noiseUrl(noiseBase(id.noise_host, c.test, c.noiseRelay), vm.vm_id || vm.vm_name, CALL_APP_ID),
+        vmToken: vm.vm_auth_token,
+        device: { nodeId: id.node_id, displayName: c.displayName, version: SDK_VERSION, modelId: c.modelId, modelName: c.modelName },
+        connect: t.connect,
+        provider,
+        log: (l) => log(`call link: ${l}`),
+        handshakeTimeoutMs: c.handshakeTimeoutMs,
+        openTimeoutMs: c.openTimeoutMs,
+        userAgent: c.upgradeUserAgent || null,
+        register: false,
+        appId: CALL_APP_ID,
+      });
+      const guardGx = t.kind === "gxws" && guard;
+      if (guardGx && !guard.enter("gxws")) throw new CallError("native socket not started: storage is not writable for the kill switch");
+      const to = now();
+      try {
+        await link.open({ deadline, pinRemoteStatic: c.pinRemoteStatic });
+      } catch (e) {
+        const m = safeError(e);
+        const hs = /HTTP (\d{3})|error (\d{3})\b|status (\d{3})/.exec(m);
+        throw new CallError(`the call's connection did not open: ${m}`, { asleep: CALL_ASLEEP_RE.test(m), status: hs ? Number(hs[1] || hs[2] || hs[3]) : null });
+      } finally { if (guardGx) guard.leave("gxws"); }
+      const openMs = now() - to;
+      log(`call: voice-only session open in ${openMs} ms (app_id ${CALL_APP_ID}, no link.register)`);
+      const callOpts = Object.assign({}, opts, { link, wav, deviceId: id.node_id, rng: provider, log });
+      delete callOpts.connectTimeoutMs;
+      const r = await runVoiceCall(callOpts);
+      r.timing.open_ms = openMs;
+      r.timing.connect_ms = to - t0;
+      st.last = { ok: true, at: now(), call: true, timing: r.timing };
+      return r;
+    } catch (e) {
+      const err = e instanceof CallError ? e : new CallError(safeError(e));
+      st.last = { ok: false, at: now(), call: true, error: err.message, timing: err.timing || {} };
+      throw err;
+    } finally {
+      if (link) link.close();   // a probe: the call's connection never outlives the call
+    }
+  }
+
+  /** call(wav, opts) -> the call's result; rejects with CallError. Runs after the turn before it. */
+  function call(wav, opts = {}) {
+    let u8;
+    try {
+      u8 = toU8(wav);
+      if (!isWav(u8) || u8.length > MAX_VOICE_BYTES) throw new CallError("wav must be a RIFF/WAVE file of at most 2 MiB");
+      parseWav(u8);
+      if (!paired()) throw new CallError("not paired: run setup() first");
+    } catch (e) { return Promise.reject(e instanceof CallError ? e : new CallError(safeError(e))); }
+    st.turns++;
+    const job = st.chain.then(() => runCall(u8, opts));
     st.chain = job.catch(() => {});
     return job;
   }
@@ -642,6 +730,23 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
     };
   }
 
+  /**
+   * 2026-12-18: one request to the VM's daemon on the Muse session (the routes a gadget may use:
+   * GET /chat/history, GET /fs/raw/<path> with a Range header). raw: the body as bytes, else JSON/text.
+   */
+  async function daemon(method, path, { headers = [], timeoutMs = 20000, raw = false } = {}) {
+    const link = await ensureLink(now() + timeoutMs);
+    if (!raw) return link.request(method, path, { headers: link.headers(headers), timeoutMs });
+    const chunks = [];
+    const { stream, sid } = await link._start(method, path, { headers: link.headers(headers), onData: (d) => chunks.push(d) });
+    let timer = null;
+    try {
+      await Promise.race([stream.done.promise, new Promise((_, no) => { timer = setTimeout(() => no(new Error(`${method} ${path.split("?")[0]} timed out`)), timeoutMs); })]);
+    } catch (e) { await link.reset(sid, "daemon", "request ended"); throw e; }
+    finally { if (timer) clearTimeout(timer); }
+    return { ok: stream.status >= 200 && stream.status < 300, status: stream.status, bytes: concatList(chunks) };
+  }
+
   function unpair() {
     closeLink();
     st.unsaved = null;
@@ -650,7 +755,7 @@ export function createMuseDirect({ platform = {}, config = {} } = {}) {
   }
 
   return {
-    setup, status, ask, unpair,
+    setup, status, ask, call, unpair, daemon,
     close: closeLink,
     hold, tick, wakeVm,
     /** Open (or check) the Muse session ahead of a turn, so the turn does not wait for the handshake. */
@@ -674,6 +779,7 @@ export const museDirect = {
   setup: (id) => need().setup(id),
   status: () => need().status(),
   ask: (input, opts) => need().ask(input, opts),
+  call: (wav, opts) => need().call(wav, opts),
   play: (mp3, opts) => need().play(mp3, opts),
   close: () => need().close(),
   unpair: () => need().unpair(),

@@ -14,16 +14,18 @@ and answers when called. The research device is the DT NO.1 "DT Ultra 4 Pro"
 Every document is in both Japanese and English (English versions are in [docs/en/](docs/en/)).
 If you work on another ATS3085S watch, start with the recovery work: **[docs/en/13_recovery.md](docs/en/13_recovery.md)**.
 
-## Where it stands (2026-12-17)
-- Watch -> iPhone (a script inside WearPro) -> Muse works with no Mac. Text and voice start about 20 s after you stop speaking.
-- Two big problems remain: a sleeping Muse VM cannot be woken from the gadget side ([16](docs/en/16_muse_sleep.md)),
-  and the app crashes on the 2nd or 3rd recording ([17](docs/en/17_watch_findings.md)).
-- The 9.1.24-9.1.25 changes (cutting in pauses, keepalive, /vm/wake, held questions) pass the Mac tests; checking them on the watch is next.
+## Where it stands (2026-12-19)
+- Watch -> iPhone (a script inside WearPro) -> Muse works with no Mac, well enough to talk to it every day (watch Muse app 9.1.46).
+- The voice starts 10-19 s (about 14 s on average) after the recording stops; most of that is Muse thinking and making its answer ([20](docs/en/20_speed_and_stability.md)).
+- The crash on the 2nd or 3rd recording has not happened since 9.1.41 ([20](docs/en/20_speed_and_stability.md)).
+- The big problem left is that Muse's VM falls asleep ([16](docs/en/16_muse_sleep.md)). A question asked while it sleeps is held and answered when it wakes;
+  waking it from the gadget side (/vm/wake) is not yet accepted by the server.
+- Work on this route (small changes to the stock OS, connecting inside WearPro on the iPhone) is paused here.
 
 ## Useful even without this watch
 | If you are… | What you can use |
 |---|---|
-| building a gadget for Muse (Meta) | Why Muse's VM falls asleep and how the official SDK's keepalive works ([16](docs/en/16_muse_sleep.md))<br>The SDK protocol ported to plain JavaScript (`app/inwatch/js`). Noise crypto is pure JS too and runs on old QuickJS without BigInt. It can be tested on Node against a fake Muse<br>A Mac bridge (`app/gadget`, [09](docs/en/09_muse_gadget.md)) and a cloud relay (`app/cloud`, Cloudflare Workers) |
+| building a gadget for Muse (Meta) | Why Muse's VM falls asleep and how the official SDK's keepalive works ([16](docs/en/16_muse_sleep.md))<br>Using Muse's voice messages to give the replies one voice of Muse's own ([19](docs/en/19_one_voice.md)); the live voice call protocol and the 404 it got ([21](docs/en/21_realtime_call.md))<br>The SDK protocol ported to plain JavaScript (`app/inwatch/js`). Noise crypto is pure JS too and runs on old QuickJS without BigInt. It can be tested on Node against a fake Muse<br>A Mac bridge (`app/gadget`, [09](docs/en/09_muse_gadget.md)) and a cloud relay (`app/cloud`, Cloudflare Workers) |
 | working on another watch with the same chip (Actions ATS3085S) | Full backup and restore from recovery mode ([13](docs/en/13_recovery.md))<br>Reading and writing the watch-face format ([08](docs/en/08_watchface_format.md), `app/watchface`)<br>Glyphix pitfalls ([03](docs/en/03_glyphix_notes.md)); memory, volume and always-on display ([17](docs/en/17_watch_findings.md)) |
 | using a Glyphix watch that pairs through WearPro | Running a script bundled with the watch app inside WearPro on the iPhone ([14](docs/en/14_phone_route.md)) |
 
@@ -42,9 +44,13 @@ If you work on another ATS3085S watch, start with the recovery work: **[docs/en/
 | 🔬 | Routes to make only the "brain" the real Muse (no Mac, cloud relay…) and earlier attempts by others | [11_brain_routes](docs/en/11_brain_routes.md) |
 | 🧪 | Move the relay into the watch (a small OS addition; verified on a PC and in the emulator, not yet written to a watch) | [12_inwatch_relay](docs/en/12_inwatch_relay.md) |
 | ✅ | **Talk to the real Muse with no Mac (route A)**: a small script bundled with the watch app runs inside WearPro on the iPhone and connects to Muse directly (first conversation on the real watch on 2026-12-15) | [14_phone_route](docs/en/14_phone_route.md) |
-| 🔬 | Shorter voice waits: send while recording (handover 1.7 s after recording stops), play the reply in pieces, cut in pauses | [15_voice_streaming](docs/en/15_voice_streaming.md) |
-| 🔬 | When Muse's VM falls asleep: the official keepalive, /vm/wake (not yet accepted by the server), holding the question while it sleeps | [16_muse_sleep](docs/en/16_muse_sleep.md) |
-| 🔬 | Findings on the watch: the volume API, why "Always" turns into 15 s while charging, the 768 KB JS heap, the crash on the 2nd/3rd recording (under investigation), an auto-test bench | [17_watch_findings](docs/en/17_watch_findings.md) |
+| ✅ | Shorter voice waits: send while recording (handover 1.7 s after recording stops), play the reply in pieces, cut in pauses (seen at 122 cuts) | [15_voice_streaming](docs/en/15_voice_streaming.md) |
+| 🔬 | When Muse's VM falls asleep: the official keepalive and holding the question while it sleeps work on the real watch; /vm/wake is not yet accepted by the server (401) | [16_muse_sleep](docs/en/16_muse_sleep.md) |
+| 🔬 | Findings on the watch: the volume API, why "Always" turns into 15 s while charging, the 768 KB JS heap, an auto-test bench | [17_watch_findings](docs/en/17_watch_findings.md) |
+| ✅ | The watch finds the end of speech by itself (the recording stops 1.2-1.9 s after the last word); a question with no words is not sent to Muse | [18_end_of_speech](docs/en/18_end_of_speech.md) |
+| ✅ | One voice: the fixed phrases and the replies both speak in a "watch robot voice" that Muse made itself (with Muse's voice messages) | [19_one_voice](docs/en/19_one_voice.md) |
+| ✅ | Solid enough for daily use: the crash on the 2nd/3rd recording is gone, the reply voice in pieces played 20 of 20 times, sound 0 gives a faster text-only answer, where the reply time goes | [20_speed_and_stability](docs/en/20_speed_and_stability.md) |
+| ❌ | Talk with Muse as a call (live voice call): built, but the server answered 404 | [21_realtime_call](docs/en/21_realtime_call.md) |
 
 ✅ confirmed on the real watch / 🔬 in progress / ❌ investigated, not possible / 🧪 verified off-device only
 

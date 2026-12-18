@@ -36,6 +36,7 @@ They are under the Apache License 2.0, not MIT.
 | `app/inwatch/js/src/converse.js` | the same as `app/cloud/src/converse.js` (a copy with one change) |
 | `app/inwatch/js/src/muse_api.js` | `linux/src/musegadget/muse_api.py`, `service.py` (`_jittered`, `wake_vm`) |
 | `app/inwatch/js/src/muse_direct.js` | parts only: `linux/src/musegadget/service.py` (`_maybe_refresh` and the token refresh around it) |
+| `app/inwatch/js/src/voice_call.js` | the parts of `linux/src/musegadget/voice_call.py` and `esp32/components/muse/muse_voice_call_core.c`, `muse_voice_call.cpp` that one spoken question needs |
 | `app/cloud/test/unit/muse_turn.test.mjs` | `linux/tests/test_muse_turn.py`, `test_send_and_wait.py` |
 | `app/inwatch/js/test/unit/muse_turn.test.mjs` | the same tests (a copy of the file above) |
 | `app/gadget/mac_setup/mac_pair.py` | `main()` is adapted from `pair()` in `linux/src/musegadget/pair.py` (Python, the BlueZ part replaced) |

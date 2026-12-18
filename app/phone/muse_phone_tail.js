@@ -25,6 +25,14 @@
 //     error gets asleep/held/holdS, status gets vm/held/frozen/frozenMaxS, audio_part gets pause/drop
 //   9.1.25: watch -> phone {t:"shown", holdS} {t:"hidden", holdS} {t:"nudge", shown:1, holdS | hidden:1};
 //     hello gets holdS; status gets ka/wake.
+//   Call probe (2026-12-17, private_notes): a vend with call:true
+//     asks the question in a realtime voice call (museDirect call(): /voice/realtime on a second, voice-only
+//     Noise session) instead of a voice note. The watch gets the same messages as for a voice note:
+//     {t:"thinking", id}, {t:"answer_text", id, heard:"", text}, {t:"answer", id, heard:"", text, ms, audio, pieces:true}
+//     and {t:"audio_part", id, k, uri, bytes, ms, last, pause:0, drop:0} with uri internal://files/muse_call_p<k%6>.wav:
+//     8 kHz 16-bit mono WAV pieces (the first ~1.5 s, then ~3 s; an empty last one {uri:"", bytes:0, ms:0, last:true}
+//     when the voice ended on a piece). A call that is not live (refused, asleep, an error) falls back to the
+//     normal voice-note turn with the same recording.
 //     Keep awake (only around app use): while the watch app is shown and
 //     was used in the last 10 min, and up to 10 min after it is hidden, museDirect sends the SDK's keepalive (an empty BodyChunk 15 s after
 //     the last send) and checks a silent session; 20 s after that it closes the session. After the app is
@@ -33,7 +41,7 @@
 // ---------------------------------------------------------------------------------------------------
 var MusePhone = (function () {
   var PKG = "com.xfaith.woodenfish";
-  var VER = "phone-9.1.25";   // the watch restarts a phone script whose version is not its own
+  var VER = "phone-9.1.46";   // the watch restarts a phone script whose version is not its own
   var TOPIC = "server-worker";
   var LOG_URL = "http://YOUR-MAC-LAN-IP:8770/log";      // the Mac's watch_log_server.py; best effort, LAN only
   var IDENT_KEY = "museDirect.identity";
@@ -52,7 +60,11 @@ var MusePhone = (function () {
   var T0 = Date.now();
 
   // ---- log: console plus the Mac (batched); never tokens
-  var LQ = [], LB = false, LOFF = 0, LT = null;
+  var LQ = [], LB = false, LOFF = 0, LT = null, MACOK = 0;
+  // 2026-12-18 (9.1.31): Muse's answers in the sheep's voice: Muse gives the text only, and the Mac's
+  // watch_log_server.py makes it in Kyoko (voicekit, candidate B) - while the Mac answered the log
+  // lately (at home). Away from the Mac, Muse's own voice as before.
+  var SPEAK_URL = LOG_URL.replace(/\/log$/, "/speak"), MAC_FRESH_MS = 90000;
   function shipLogs() {
     LT = null;
     if (!LQ.length || LB || Date.now() < LOFF || !fetchM || T) return;
@@ -61,11 +73,11 @@ var MusePhone = (function () {
     var back = function () { LB = false; LOFF = Date.now() + 30000; LQ = batch.concat(LQ).slice(-200); };
     try {
       fetchM.fetch({ url: LOG_URL, method: "POST", header: { "Content-Type": "text/plain; charset=utf-8" }, data: batch.join("\n"), timeout: 5000 })
-        .then(function (r) { if (!r || r.code !== 200) back(); else { LB = false; if (LQ.length) LT = setTimeout(shipLogs, 200); } }, back);
+        .then(function (r) { if (!r || r.code !== 200) back(); else { LB = false; MACOK = Date.now(); if (LQ.length) LT = setTimeout(shipLogs, 200); } }, back);
     } catch (e) { back(); }
   }
   function say(s) {
-    var line = "phone: +" + Math.round((Date.now() - T0) / 1000) + "s " + String(s).slice(0, 500);
+    var line = "phone: +" + Math.round((Date.now() - T0) / 1000) + "s " + String(s).slice(0, 900);
     try { console.log(line); } catch (e) {}
     if (T && T.log) T.log(line);
     LQ.push(line); if (LQ.length > 200) LQ.shift();
@@ -290,7 +302,7 @@ var MusePhone = (function () {
   }
 
   // ---- 9.1.24: iOS freezes WearPro ~30 s after the last Bluetooth traffic when it is in the background
-  // (SDK zephyr/AGENTS.md; 2026-12-17 a 20 s warm-up came back after 240 s, the moment the watch
+  // (SDK private notes; 2026-12-17 a 20 s warm-up came back after 240 s, the moment the watch
   // app opened again). A 5 s tick measures how late it fires: that is how long the script was frozen.
   var FZ = { n: 0, maxMs: 0, totalMs: 0, last: null };
   var TICK_MS = (T && T.tickMs) || 5000, FREEZE_MS = (T && T.freezeMs) || 12000, tickAt = Date.now(), NUDGES = 0;
@@ -468,8 +480,26 @@ var MusePhone = (function () {
   }
   function onVoiceEnd(o) {
     var v = V[o.id];
+    // 9.1.46: the watch heard no words: nothing to ask, forget the parts
+    if (o.none) {
+      // 9.1.46: the level of what was dropped (numbers only), to see if words were in it after all
+      var lv = "";
+      try {
+        if (v && v.got.length) {
+          var pc = B.concatList(v.got.filter(Boolean)); if (v.enc === "ulaw") pc = fromUlaw(pc);
+          var per = [], n = pc.length >> 1, blk = (v.rate || 8000) / 2;
+          for (var b0 = 0; b0 < n && per.length < 24; b0 += blk) {
+            var sq = 0, c = 0;
+            for (var k = b0; k < Math.min(n, b0 + blk); k++) { var sv = pc[2 * k] | (pc[2 * k + 1] << 8); if (sv & 0x8000) sv -= 0x10000; sq += sv * sv; c++; }
+            per.push(c ? Math.round(10 * Math.log(sq / c / 1073741824 + 1e-12) / Math.LN10) : -99);
+          }
+          lv = ", " + voiceStats(L.wavFromPcm(pc, { rate: v.rate || 8000 })) + "; rms per 0.5 s " + per.join(" ");
+        }
+      } catch (e) { lv = ", level not read " + why(e); }
+      say("voice " + o.id + ": no words heard on the watch; not asked (" + (v ? v.got.filter(Boolean).length : 0) + " parts dropped" + lv + ")"); delete V[o.id]; return;
+    }
     if (v && o.parts) v.parts = o.parts;        // a streamed voice says how many parts at the end
-    var go = function (wav) { say("voice level " + o.id + ": " + voiceStats(wav)); delete V[o.id]; runTurn(o.id, { wav: wav }); };
+    var go = function (wav) { say("voice level " + o.id + ": " + voiceStats(wav)); delete V[o.id]; (o.call ? runCall : runTurn)(o.id, { wav: wav, quiet: !!o.quiet }); };
     if (o.file) {
       // the watch pushed the recording as a file (filetrans); fall back to parts if it is not here
       fread(o.file).then(function (b) {
@@ -583,6 +613,233 @@ var MusePhone = (function () {
       say("gain " + id + " (" + gf.length + " frames of " + Math.round(gf[0].ms) + " ms): " + gq);
     } catch (e) {}
   }
+  // off: one voice only (Muse's own, not the Mac's); kept for later
+  var KYOKO_ON = false;
+  function macVoice() { return T ? !!T.speak : KYOKO_ON && !!fetchM && Date.now() - MACOK < MAC_FRESH_MS; }
+  // the answer text -> the sheep's voice as MP3 bytes (the Mac); the text itself is not logged
+  function kyoko(text) {
+    if (T && T.speak) return new Promise(function (ok) { ok(T.speak(text)); });
+    return promise(fetchM.fetch({ url: SPEAK_URL, method: "POST", header: { "Content-Type": "text/plain; charset=utf-8" }, data: text, responseType: "text", timeout: 15000 }))
+      .then(function (r) {
+        if (!r || r.code !== 200) throw new Error("mac speak " + (r && r.code));
+        var j = typeof r.data === "string" ? JSON.parse(r.data) : r.data;
+        return B.b64Decode(j.b64);
+      });
+  }
+  // ---- 2026-12-18: chat probe (can the watch get Muse's own voice messages?)
+  // The Mac's GET /autotest {"chatprobe": "<id>", "limit": n} starts it once per id. It reads the chat
+  // history (GET /chat/history), logs only the shape of each message (role, event, length, keys, the
+  // kind of each attached file - never its text), fetches Muse's own audio files (GET /fs/raw/<path>,
+  // in ranges) and hands them to the Mac (POST /voicecopy) to measure their pitch.
+  var AUTOTEST_URL = LOG_URL.replace(/\/log$/, "/autotest"), VOICECOPY_URL = LOG_URL.replace(/\/log$/, "/voicecopy"), PROBE_DONE = null;
+  function maskPath(p) { return String(p).replace(/[^\/]+(?=\.[A-Za-z0-9]+$)/, "*").slice(0, 80); }
+  // Muse's voice messages name their file "sandbox://workspace/your_files/<name>.mp3"; /fs/raw wants the path
+  // under the VM's file root (2026-12-18: with the prefix it answered 404)
+  function rawPath(p) { return "/fs/raw/" + String(p).replace(/^sandbox:\/\//, "").replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/"); }
+  function fetchRaw(m, p) {
+    var got = [], total = 0, STEP = 60000;
+    function part(from) {
+      return m.daemon("GET", rawPath(p), { raw: true, timeoutMs: 20000, headers: [{ key: "Range", value: "bytes=" + from + "-" + (from + STEP - 1) }] }).then(function (r) {
+        if (!r.ok) throw new Error("fs/raw " + r.status);
+        got.push(r.bytes); total += r.bytes.length;
+        if (r.status === 206 && r.bytes.length === STEP && total < 4000000) return part(from + STEP);
+        return B.concatList(got);
+      });
+    }
+    return part(0);
+  }
+  function magic(b) { var h = String.fromCharCode.apply(null, Array.prototype.slice.call(b.subarray(0, 4))); return /^(ID3|RIFF|OggS|fLaC)/.test(h) ? h.slice(0, 4).trim() : (b[0] === 0xff ? "mp3 frame" : (String.fromCharCode.apply(null, Array.prototype.slice.call(b.subarray(4, 8))) === "ftyp" ? "mp4" : "?")); }
+  function chatProbe(j) {
+    var m = md();
+    if (!m || !m.daemon) { say("chatprobe: no Muse client yet"); PROBE_DONE = null; return; }
+    var n = Math.max(1, Math.min(60, j.limit || 12));
+    say("chatprobe " + PROBE_DONE + ": reading the last " + n + " chat messages (only their shape is logged)");
+    m.daemon("GET", "/chat/history?limit=" + n, { timeoutMs: 25000 }).then(function (r) {
+      var res = r && r.response, ev = res && res.result && res.result.chat_events;
+      if (!r.ok || !Array.isArray(ev)) { say("chatprobe: history status " + r.status + ", answer " + (res && typeof res === "object" ? "keys " + Object.keys(res).join(",") + (res.result ? " / result keys " + Object.keys(res.result).join(",") : "") : typeof res)); return; }
+      var found = [];
+      ev.forEach(function (e, i) {
+        var t = String(e.display_text || ""), atts = [], re = /\[file:([^\s\]]+)\s+([^\]]+)\]/g, x;
+        while ((x = re.exec(t))) atts.push({ mime: x[1], path: x[2] });
+        // every string anywhere in the message that names audio: its key path and only its kind
+        var hits = [];
+        (function walk(v, kp, d) {
+          if (d > 6 || hits.length > 12) return;
+          if (typeof v === "string") {
+            if (kp === "display_text") return;
+            var mm = v.match(/audio\/[A-Za-z0-9.+-]+/), ex = v.match(/\.(mp3|wav|m4a|ogg|opus|aac|flac|webm)(\?|$)/i);
+            if (mm || ex) {
+              hits.push(kp + "=" + (mm ? mm[0] : "") + (ex ? " ." + ex[1] : "") + (/^https?:/.test(v) ? " url " + (v.match(/^https?:\/\/([^\/]+)/) || [])[1] : (ex ? " path " + maskPath(v) : "")));
+              if (ex && !/^https?:/.test(v) && e.role !== "user") found.push({ i: i, a: { mime: mm ? mm[0] : "audio/?", path: v } });
+            }
+            return;
+          }
+          if (v && typeof v === "object") Object.keys(v).forEach(function (k) { walk(v[k], kp ? kp + "." + k : k, d + 1); });
+        })(e, "", 0);
+        var shape = function (v) { return v && typeof v === "object" && !Array.isArray(v) ? "{" + Object.keys(v).slice(0, 12).join(",") + "}" : (Array.isArray(v) ? "list" + v.length : typeof v); };
+        say("chatprobe msg " + i + ": role " + e.role + ", event " + e.event_name + ", " + t.length + " chars" + (atts.length ? ", files in text " + atts.map(function (a) { return a.mime + " " + maskPath(a.path); }).join(" | ") : "") + (hits.length ? ", audio " + hits.join(" ; ") : ""));
+        if (i === 0 || hits.length || atts.length) say("chatprobe msg " + i + " shape: " + Object.keys(e).map(function (k) { return k + ":" + shape(e[k]); }).join(" "));
+        atts.forEach(function (a) { if (/^audio\//.test(a.mime) && e.role !== "user") found.push({ i: i, a: a }); });
+      });
+      say("chatprobe: " + found.length + " audio file(s) from Muse");
+      var chain = Promise.resolve();
+      found.slice(0, 6).forEach(function (f) {
+        chain = chain.then(function () {
+          var t1 = Date.now();
+          return fetchRaw(m, f.a.path).then(function (b) {
+            say("chatprobe msg " + f.i + ": " + f.a.mime + " " + b.length + " bytes (" + magic(b) + ") in " + (Date.now() - t1) + " ms");
+            var ext = (String(f.a.path).match(/\.([A-Za-z0-9]+)$/) || [, "bin"])[1];
+            return promise(fetchM.fetch({ url: VOICECOPY_URL + "?n=probe" + f.i + "." + ext, method: "POST", header: { "Content-Type": "text/plain" }, data: B.b64Encode(b), timeout: 20000 }))
+              .then(function (r2) { say("chatprobe msg " + f.i + ": copy to the Mac " + (r2 && r2.code)); });
+          }, function (e) { say("chatprobe msg " + f.i + ": fetch failed " + why(e)); });
+        });
+      });
+    }, function (e) { say("chatprobe: history failed " + why(e)); });
+  }
+  // ---- 2026-12-18 (9.1.35): replies in Muse's own voice-message voice (voice 3,
+  // the one close to the sheep's greeting). Muse is asked, with each watch question, to send its answer
+  // as a voice message too; Muse posts it as a "delta.presentation" chat event with an MP3 file
+  // (payload.data.audio.path "sandbox://workspace/your_files/<name>.mp3"). After the text answer the
+  // phone looks at the chat history every VM_POLL_MS for a new one after the latest user message,
+  // fetches it (GET /fs/raw, in ranges) and pushes it to the watch. None within VM_WAIT_MS: text only
+  // (2026-12-18: no other voice in its place, one voice only).
+  var VOICEMSG_ON = true, VM_POLL_MS = 1200, VM_WAIT_MS = 45000, VM_SEEN = {};   // 9.1.46: 45 s, the processing takes longer
+  // 2026-12-18: sample 5 of Muse's own voices is used; the watch's 15
+  // fixed phrases are now Muse's voice messages in that voice, so the replies use it too.
+  // Then Muse's own robot-style processing of that voice, which Muse saved
+  // as a fixed procedure named 「時計のロボ声」; the 15 phrases are in it, so the replies ask for it too.
+  var VM_NOTE = "（時計から：文字の返事に加えて、同じ内容を「時計のロボ声」（保存した手順で加工）のボイスメッセージでも送ってください）";
+  function stripId3(b) {
+    if (b.length > 10 && b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) {
+      var n = ((b[6] & 127) << 21) | ((b[7] & 127) << 14) | ((b[8] & 127) << 7) | (b[9] & 127);
+      n += 10 + ((b[5] & 0x10) ? 10 : 0);
+      if (n < b.length) return { b: b.subarray(n), tag: n };
+    }
+    return { b: b, tag: 0 };
+  }
+  function newVoiceMsg(m) {
+    return m.daemon("GET", "/chat/history?limit=8", { timeoutMs: 8000 }).then(function (r) {
+      var ev = r && r.ok && r.response && r.response.result && r.response.result.chat_events;
+      if (!Array.isArray(ev)) return null;
+      var lastUser = -1, hit = null;
+      ev.forEach(function (e, i) { if (e && e.role === "user") lastUser = i; });
+      ev.forEach(function (e, i) {
+        var a = e && e.payload && e.payload.data && e.payload.data.audio, key = e && (e.message_id || (e.payload && e.payload.id));
+        if (!a || typeof a.path !== "string" || e.role === "user") return;
+        if (i > lastUser && !VM_SEEN[key] && !hit) hit = { key: key, path: a.path, mime: a.mime || "" };
+        else VM_SEEN[key] = 1;
+      });
+      return hit;
+    });
+  }
+  function museVoiceMsg(m, id, t0) {
+    if (T) return new Promise(function (ok) { ok(T.voicemsg()); });
+    var tw = Date.now(), polls = 0;
+    function look() {
+      polls++;
+      return newVoiceMsg(m).then(function (hit) {
+        if (hit) {
+          VM_SEEN[hit.key] = 1;
+          var tf = Date.now();
+          say("voicemsg " + id + ": Muse's voice message is there after " + (tf - tw) + " ms (" + polls + " looks, " + (tf - t0) + " ms into the turn), " + hit.mime + " " + maskPath(hit.path));
+          return fetchRaw(m, hit.path).then(function (b) {
+            say("voicemsg " + id + ": " + b.length + " bytes in " + (Date.now() - tf) + " ms");
+            return b;
+          });
+        }
+        if (Date.now() - tw > VM_WAIT_MS) throw new Error("no voice message within " + Math.round(VM_WAIT_MS / 1000) + " s");
+        return new Promise(function (ok) { setTimeout(ok, VM_POLL_MS); }).then(look);
+      }, function (e) {
+        if (Date.now() - tw > VM_WAIT_MS) throw e;
+        return new Promise(function (ok) { setTimeout(ok, VM_POLL_MS); }).then(look);
+      });
+    }
+    return look();
+  }
+
+  // ---- 2026-12-18: the Mac sends one text message to Muse through the phone's own pairing
+  // (for asking Muse for voice samples; screen mirroring could not paste).
+  // GET /autotest {"say": {"id": "<new id>", "text": "..."}} sends it once per id. Only lengths are logged.
+  var SAY_DONE = null;
+  function museSay(j) {
+    var m = md();
+    if (!m || !m.status().paired) { say("say " + j.id + ": no paired Muse client yet"); SAY_DONE = null; return; }
+    if (busy) { say("say " + j.id + ": busy, later"); SAY_DONE = null; return; }
+    busy = true;
+    keepAwake(KA_TURN_MS, "a message from the Mac");
+    var t0 = Date.now(), text = String(j.text).slice(0, 2000);
+    say("say " + j.id + ": sending " + text.length + " chars to Muse");
+    // 9.1.46: {"tts": true} also asks for Muse's usual reading voice (tts-stream) of its answer and hands
+    // that MP3 to the Mac (POST /voicecopy?n=say_<id>.mp3), to make the watch's phrases in that voice.
+    m.ask({ kind: "text", text: text }, {
+      onText: function (x) { say("say " + j.id + ": Muse answered " + String(x.text || "").length + " chars after " + (Date.now() - t0) + " ms"); },
+      onAudio: function () {},
+      tts: !!j.tts,
+    }).then(function (r) {
+      var mp3 = r && r.mp3 ? new Uint8Array(r.mp3) : null;
+      say("say " + j.id + ": done in " + (Date.now() - t0) + " ms" + (j.tts ? ", reading voice " + (mp3 ? mp3.length : 0) + " bytes" : ""));
+      if (!j.tts || !mp3 || !mp3.length) { busy = false; return; }
+      return promise(fetchM.fetch({ url: VOICECOPY_URL + "?n=say_" + String(j.id).replace(/[^A-Za-z0-9_-]/g, "") + ".mp3", method: "POST", header: { "Content-Type": "text/plain" }, data: B.b64Encode(mp3), timeout: 20000 }))
+        .then(function (r2) { busy = false; say("say " + j.id + ": copy to the Mac " + (r2 && r2.code)); }, function (e) { busy = false; say("say " + j.id + ": copy failed " + why(e)); });
+    }, function (e) { busy = false; say("say " + j.id + ": failed " + why(e)); });
+  }
+  // ---- 2026-12-18 (9.1.46): stress run for case B (the watch app vanished while a reply played in
+  // pieces pushed as files). GET /autotest {"stress": {"id", "n", "gapS", "at"}} runs n rounds: the watch is
+  // told (t:"stress") and waits like for an answer; the phone takes a quiet test MP3 from the Mac (GET /stress)
+  // and sends it through runTurn's own piece path, as if it were Muse's reading voice coming in.
+  var STRESS_DONE = null, STRESS_URL = LOG_URL.replace(/\/log$/, "/stress"), STRESS_MP3 = null;
+  function stressAsk(s) {
+    return function (input, opts) {
+      try { opts.onText({ text: s.text, heard: "" }); } catch (e) {}
+      var b = s.mp3, i = 0, CH = 8192;
+      return new Promise(function (ok) {
+        function step() {
+          if (i >= b.length) { ok({ heard: "", text: s.text, mp3: b, ms: 0 }); return; }
+          try { opts.onAudio(b.subarray(i, i + CH)); } catch (e) { say("stress: onAudio threw " + why(e)); }
+          i += CH; setTimeout(step, s.chunkMs || 240);
+        }
+        setTimeout(step, 400);
+      });
+    };
+  }
+  function stressRun(j) {
+    var n = Math.max(1, Math.min(40, j.n || 20)), gap = Math.max(2, Math.min(30, j.gapS || 5)) * 1000, k = 0, lost = 0;
+    var get = STRESS_MP3 ? Promise.resolve(STRESS_MP3) : promise(fetchM.fetch({ url: STRESS_URL, method: "GET", responseType: "text", timeout: 20000 })).then(function (r) {
+      if (!r || r.code !== 200) throw new Error("mac stress " + (r && r.code));
+      var o = typeof r.data === "string" ? JSON.parse(r.data) : r.data;
+      STRESS_MP3 = B.b64Decode(o.b64); return STRESS_MP3;
+    });
+    get.then(function (mp3) {
+      var ms = L.mp3DurationMs(mp3).ms;
+      say("stress " + j.id + ": " + n + " rounds of a " + mp3.length + "-byte test reply (" + ms + " ms), " + (gap / 1000) + " s apart");
+      function round() {
+        if (k >= n) { say("stress " + j.id + ": done, " + n + " rounds, " + lost + " not run (busy)"); return; }
+        if (busy) { lost++; setTimeout(round, 3000); return; }
+        k++;
+        var id = "st" + k + "x" + Date.now().toString(36).slice(-4);
+        say("stress " + j.id + ": round " + k + " of " + n + " (" + id + ")");
+        toWatch({ t: "stress", id: id, k: k, n: n });
+        setTimeout(function () { runTurn(id, { stress: { text: "テスト " + k + "/" + n, mp3: mp3 } }); }, 1200);
+        setTimeout(round, 1200 + ms + 6000 + gap);
+      }
+      round();
+    }, function (e) { say("stress " + j.id + ": no test reply from the Mac: " + why(e)); STRESS_DONE = null; });
+  }
+  function probeTick() {
+    if (T || !fetchM) return;
+    try {
+      promise(fetchM.fetch({ url: AUTOTEST_URL, method: "GET", responseType: "text", timeout: 5000 })).then(function (r) {
+        var j = null;
+        try { j = r && r.code === 200 ? (typeof r.data === "string" ? JSON.parse(r.data) : r.data) : null; } catch (e) { j = null; }
+        if (j && j.chatprobe && j.chatprobe !== PROBE_DONE) { PROBE_DONE = j.chatprobe; chatProbe(j); }
+        // 9.1.46: a say older than 3 min is not sent (a restarted script sent the last one again, )
+        if (j && j.stress && j.stress.id && j.stress.id !== STRESS_DONE && !(j.stress.at && Math.abs(Date.now() - j.stress.at) > 180000)) { STRESS_DONE = j.stress.id; stressRun(j.stress); }
+        if (j && j.say && j.say.id && j.say.id !== SAY_DONE && typeof j.say.text === "string" && !(j.say.at && Math.abs(Date.now() - j.say.at) > 180000)) { SAY_DONE = j.say.id; museSay(j.say); }
+      }, function () {});
+    } catch (e) {}
+  }
+  if (!T) { setTimeout(probeTick, 4000); setInterval(probeTick, 20000); }
+
   function runTurn(id, input, tries, again) {
     if (HELD && HELD.id !== id) { say("held " + HELD.id + " replaced by " + id); toWatch({ t: "held_drop", id: HELD.id }); HELD = null; }
     var m = md();
@@ -593,6 +850,22 @@ var MusePhone = (function () {
     busy = true;
     keepAwake(KA_TURN_MS, "a question");   // the SDK's 2 min after a user action
     var t0 = Date.now();
+    // 9.1.26: the watch's sound is chosen as 0 (quiet): ask Muse for the text only, no reply voice
+    if (input.quiet) say("quiet " + id + ": the watch's sound is off, text only (no reply voice asked)");
+    var ky = !input.quiet && !input.stress && macVoice(), kyP = null, kyT = 0;
+    var vm = !input.quiet && !ky && !input.stress && (T ? !!T.voicemsg : VOICEMSG_ON && !!(m && m.daemon));
+    // 9.1.46: a stress round (case B) asks nobody: the test reply comes like Muse's reading voice would
+    var askFn = input.stress ? stressAsk(input.stress) : function (i, o) { return m.ask(i, o); };
+    if (vm) say("voice " + id + ": Muse's voice-message voice (the watch robot voice); Muse is asked to send one with the answer");
+    if (ky) say("voice " + id + ": the sheep's voice (Kyoko, made on the Mac); Muse gives the text only");
+    function startKyoko(text) {
+      if (!ky || kyP || !text) return;
+      kyT = Date.now();
+      kyP = kyoko(String(text)).then(function (b) {
+        say("kyoko " + id + ": " + b.length + " bytes after " + (Date.now() - kyT) + " ms (" + (Date.now() - t0) + " ms into the turn)");
+        return b;
+      }, function (e) { say("kyoko " + id + " failed: " + why(e) + " (text only)"); return null; });
+    }
     toWatch({ t: "thinking", id: id });
     // ---- the voice in pieces
     var pend = new Uint8Array(0), k = 0, want = PIECE_FIRST, chain = Promise.resolve(), pieceFail = null, piecesBytes = 0;
@@ -657,14 +930,58 @@ var MusePhone = (function () {
       pend = pend.slice(cut.next);
       want = Math.min(PIECE_MAX, Math.round(want * grow));
     }
-    m.ask(input, {
+    // 9.1.46: a voice message comes whole. it went in 2 pieces and the 2nd (79 KB) came 1.37 s
+    // after the 1st had played. A push takes about VM_OV_S plus bytes / VM_RATE (25 KB 1.46 s,
+    // 79 KB 3.30 s), so each piece is at most what is pushed while the one before plays:
+    // (its ms - VM_OV_S) * VM_RATE bytes, cut in a pause. The rest goes as the last piece below.
+    // 9.1.46: the first piece is 16 KB (about 2 s of the 64 kbps robot voice; it was 30 KB): a
+    // 25-30 KB first piece took 1.0-1.5 s to push (once 4.5 s), so the voice starts about 0.5 s sooner
+    var VM_FIRST = 16000, VM_OV_S = 0.7, VM_RATE = 26000;
+    function sendWhole(b, id) {
+      var rest = b, lim = VM_FIRST, plan = [];
+      while (rest.length > lim * 1.15 && plan.length < 12) {
+        var cut = pauseCut(rest.subarray(0, Math.min(rest.length, lim + 4096)), lim, 0.6, 1);
+        if (!cut.cut || !cut.ms) break;
+        sendPiece(rest.slice(0, cut.cut), cut.ms, false, cut);
+        plan.push(cut.cut);
+        rest = rest.slice(cut.next);
+        lim = Math.max(16000, Math.round((cut.ms / 1000 - VM_OV_S) * VM_RATE));
+      }
+      say("voicemsg " + id + ": " + (plan.length + 1) + " pieces (" + plan.concat([rest.length]).join("+") + " bytes)");
+      pend = rest;
+    }
+    askFn(input, {
       onText: function (x) {
         say("text " + id + ": " + String(x.text || "").length + " chars after " + (Date.now() - t0) + " ms");
         estMs = String(x.text || "").length * MS_PER_CHAR;
         VMST = "awake"; if (!HELD) WAKE = null;   // Muse answered, so it is awake: no late "awake" message
         toWatch({ t: "answer_text", id: id, heard: x.heard || "", text: x.text || "" });
+        startKyoko(x.text);
       },
       onAudio: onAudio,
+      tts: !input.quiet && !ky && !vm,
+      message: vm ? VM_NOTE : "",
+    }).then(function (r) {
+      if (vm) {
+        return museVoiceMsg(m, id, t0).then(function (b) {
+          if (b && b.length) {
+            var s3 = stripId3(b instanceof Uint8Array ? b : new Uint8Array(b));
+            if (s3.tag) say("voicemsg " + id + ": a " + s3.tag + "-byte ID3 tag left out");
+            r.mp3 = s3.b; sendWhole(s3.b, id);
+          }
+          return r;
+        }, function (e) {
+          // no other voice in its place: one voice only, so text only
+          say("voicemsg " + id + ": " + why(e) + "; text only");
+          return r;
+        });
+      }
+      if (!ky) return r;
+      startKyoko(r.text);
+      return (kyP || Promise.resolve(null)).then(function (b) {
+        if (b && b.length) { r.mp3 = b; onAudio(b); }
+        return r;
+      });
     }).then(function (r) {
       var mp3 = r.mp3 ? new Uint8Array(r.mp3) : null;
       say("answer " + id + ": " + String(r.text || "").length + " chars, mp3 " + (mp3 ? mp3.length : 0) + " bytes, " + (Date.now() - t0) + " ms" +
@@ -702,6 +1019,109 @@ var MusePhone = (function () {
     });
   }
 
+
+  // ---- the call probe (vend with call:true): the question in a realtime voice call
+  // The reply comes as 24 kHz PCM; the watch gets 8 kHz 16-bit mono WAV pieces: a low-pass FIR (31-tap
+  // Hamming-windowed sinc, cut at 3.4 kHz, unity gain at DC), then every 3rd sample. One filter state runs
+  // across the whole call, so the pieces join without a click and add up to a third of the samples.
+  var DS_TAPS = 31, DS_H = null, CALL_FIRST = 12000, CALL_PIECE = 24000;   // pieces: 1.5 s, then 3 s (8 kHz samples)
+  function dsCoefs() {
+    if (DS_H) return DS_H;
+    var h = [], sum = 0, M = (DS_TAPS - 1) / 2, fc = 3400 / 24000;
+    for (var n = 0; n < DS_TAPS; n++) {
+      var x = n - M, sinc = x === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * x) / (Math.PI * x);
+      var w = 0.54 - 0.46 * Math.cos(2 * Math.PI * n / (DS_TAPS - 1));
+      h.push(sinc * w); sum += sinc * w;
+    }
+    for (var j = 0; j < DS_TAPS; j++) h[j] /= sum;
+    DS_H = h;
+    return h;
+  }
+  function downState() { return { ring: new Int16Array(DS_TAPS), pos: 0, phase: 0 }; }
+  // 24 kHz samples (Int16Array) -> 8 kHz samples, written as 16-bit LE into sk.buf at sk.o; sk.full() is
+  // called whenever sk.buf is full (it hands the piece on and gives sk a new buf and o = 0)
+  function downInto(st, pcm, sk) {
+    var h = dsCoefs(), ring = st.ring;
+    for (var i = 0; i < pcm.length; i++) {
+      ring[st.pos] = pcm[i]; st.pos = st.pos + 1 === DS_TAPS ? 0 : st.pos + 1;
+      if (++st.phase < 3) continue;
+      st.phase = 0;
+      var acc = 0, p = st.pos;                       // the oldest sample first (the filter is symmetric)
+      for (var k = 0; k < DS_TAPS; k++) { acc += h[k] * ring[p]; p = p + 1 === DS_TAPS ? 0 : p + 1; }
+      var v = Math.round(acc); if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
+      sk.buf[sk.o] = v & 255; sk.buf[sk.o + 1] = (v >> 8) & 255; sk.o += 2;
+      if (sk.o >= sk.buf.length) sk.full();
+    }
+  }
+  function callPieceUri(k) { return "internal://files/muse_call_p" + (k % PIECE_FILES) + ".wav"; }
+  function runCall(id, input, tries) {
+    var m = md();
+    if (!m && (tries || 0) < 16) { setTimeout(function () { runCall(id, input, (tries || 0) + 1); }, 500); return; }
+    if (!m || typeof m.call !== "function") { runTurn(id, input); return; }   // no randomness yet / an older library: the normal turn says why
+    if (HELD && HELD.id !== id) { say("held " + HELD.id + " replaced by " + id); toWatch({ t: "held_drop", id: HELD.id }); HELD = null; }
+    if (!m.status().paired) { toWatch({ t: "error", id: id, why: "not paired on the phone" }); return; }
+    if (busy) { toWatch({ t: "error", id: id, why: "busy" }); return; }
+    busy = true;
+    keepAwake(KA_TURN_MS, "a call");
+    var t0 = Date.now();
+    say("call " + id + ": asking in a realtime voice call" + (input.quiet ? " (the watch's sound is off: no reply voice to the watch)" : ""));
+    toWatch({ t: "thinking", id: id });
+    var ds = downState(), k = 0, chain = Promise.resolve(), pieceFail = null, piecesBytes = 0, outMs = 0;
+    var textSent = false, live = false;
+    function sendPiece(pcmBytes, last) {
+      var n = k++, uri = callPieceUri(n), samples = pcmBytes.length >> 1, ms = Math.round(samples / 8), wav = L.wavFromPcm(pcmBytes, { rate: 8000 }), tq = Date.now();
+      outMs += ms;
+      chain = chain.then(function () {
+        if (pieceFail) return;
+        var tp = Date.now();
+        return fwrite(uri, wav).then(function () { return promise(filetrans.push({ local: uri, remote: uri })); }).then(function () {
+          piecesBytes += wav.length;
+          say("call piece " + n + ": " + wav.length + " bytes, " + ms + " ms of voice" + (last ? ", the last" : "") + ", pushed in " + (Date.now() - tp) + " ms after " + (tp - tq) + " ms in the queue (" + (Date.now() - t0) + " ms into the call)");
+          toWatch({ t: "audio_part", id: id, k: n, uri: uri, bytes: wav.length, ms: ms, last: !!last, pause: 0, drop: 0 });
+        }, function (e) { pieceFail = e; say("call piece " + n + " push failed " + JSON.stringify(e)); });
+      });
+    }
+    // the piece being filled: ~1.5 s first, then ~3 s (only this one piece of the reply is held here)
+    var sk = { buf: new Uint8Array(CALL_FIRST * 2), o: 0, full: function () { sendPiece(sk.buf.slice(0, sk.o), false); sk.buf = new Uint8Array(CALL_PIECE * 2); sk.o = 0; } };
+    function textNow(t) {
+      if (textSent) return;
+      textSent = true;
+      toWatch({ t: "answer_text", id: id, heard: "", text: t || "（通話の試験）" });
+    }
+    m.call(input.wav, {
+      onEvent: function (type) {
+        if (type === "hatch.voice.session" && !live) { live = true; VMST = "awake"; if (!HELD) WAKE = null; }
+      },
+      onAudio: function (pcm) {
+        if (input.quiet) return;
+        downInto(ds, pcm, sk);
+      },
+      onText: function (t, info) {
+        if (info && info.role === "assistant" && info.final && t) textNow(t);   // the text is never logged
+      },
+    }).then(function (r) {
+      var tm = r.timing || {};
+      say("call " + id + ": opened in " + tm.open_ms + " ms (+" + tm.connect_ms + " ms before), first server event after " + tm.first_event_ms + " ms, live after " + tm.live_ms + " ms, call " + r.callId);
+      say("call " + id + ": first reply audio " + (tm.first_audio_after_speech_ms != null ? tm.first_audio_after_speech_ms + " ms after the last speech sample went up" : "never") +
+        " (question " + r.speechMs + " ms, " + r.framesSent + " appends); reply audio " + r.audioMs + " ms in " + r.audioDeltas + " deltas (" + r.silenceDropped + " quiet keepalives, " + r.audioBadFormat + " bad, " + r.audioDuplicate + " duplicate left out)");
+      if (sk.o) { var rest = sk.buf.slice(0, sk.o); sk.o = 0; sendPiece(rest, true); }
+      else if (k) { toWatch({ t: "audio_part", id: id, k: k, uri: "", bytes: 0, ms: 0, last: true, pause: 0, drop: 0 }); k++; }
+      var text = r.text || "（通話の試験）";
+      textNow(text);
+      toWatch({ t: "answer", id: id, heard: "", text: text, ms: outMs || r.audioMs || (Date.now() - t0), audio: k > 0, pieces: true });
+      say("call " + id + ": " + k + " pieces (" + outMs + " ms at 8 kHz), ended (" + r.reason + "), end-call " + (r.endConfirmed ? "confirmed" : "NOT confirmed") +
+        (r.endStatus != null ? " (HTTP " + r.endStatus + ")" : "") + ", " + String(r.text || "").length + " chars of text, " + (Date.now() - t0) + " ms in all");
+      chain.then(function () {
+        if (pieceFail) toWatch({ t: "audio_fail", id: id, why: String((pieceFail && (pieceFail.message || pieceFail.code)) || pieceFail).slice(0, 60) });
+        else if (k) say("call " + id + ": all " + k + " pieces pushed (" + piecesBytes + " bytes) " + (Date.now() - t0) + " ms into the call");
+      }).then(function () { busy = false; }, function () { busy = false; });
+    }, function (e) {
+      busy = false;
+      say("call " + id + " not live: " + why(e) + (e && e.status ? " (HTTP " + e.status + ")" : "") + (e && e.asleep ? " (Muse asleep)" : "") +
+        (e && e.code ? " (error " + e.code + ")" : "") + ", end-call " + (e && e.endConfirmed ? "confirmed" : "not confirmed") + ", after " + (Date.now() - t0) + " ms: asking as a voice note");
+      runTurn(id, input);   // the user still gets an answer; a sleeping Muse is held there as before
+    });
+  }
 
   // ---- messages from the watch
   function onWatch(raw) {
@@ -759,7 +1179,7 @@ var MusePhone = (function () {
         break;
       }
       case "vend": onVoiceEnd(o); break;
-      case "text": runTurn(o.id, { text: String(o.text || "") }); break;
+      case "text": runTurn(o.id, { text: String(o.text || ""), quiet: !!o.quiet }); break;
       case "ping": { var s = statusMsg(); s.t = "pong"; toWatch(s); break; }
       case "drop_held": if (HELD) { say("held " + HELD.id + " dropped by the watch"); HELD = null; } WAKE = null; break;
       case "warm": keepAwake(KA_TURN_MS, "recording"); warm("the watch is recording"); break;
@@ -784,5 +1204,6 @@ var MusePhone = (function () {
     warm("start");
     toWatch(statusMsg());      // the watch hands the pairing over when this says paired:false and ready:true
   });
+  if (T && T.stressMp3) { STRESS_MP3 = T.stressMp3; T.stressRun = stressRun; }
   return { onWatch: onWatch, status: statusMsg, _ent: ENT };
 })();

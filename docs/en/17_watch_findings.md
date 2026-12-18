@@ -44,7 +44,9 @@ What we learned on the DT Ultra 4 Pro (firmware 1.77.1) while building the Muse 
   way out is RPC to WearPro on the iPhone (MAS, at most 12,000 bytes per packet). So the SDK inside the watch still
   needs WearPro, and the heavy work moved to the iPhone ([14_phone_route](14_phone_route.md)).
 
-## 4. Crash on the 2nd or 3rd recording (under investigation)
+## 4. Crash on the 2nd or 3rd recording (not seen since 9.1.41)
+- **Update (2026-12-18)**: since 9.1.41, 4-5 recordings in a row in one launch no longer crash the app (real watch). Which of
+  the measures below did it has not been isolated. More in [20](20_speed_and_stability.md).
 - The app crashes around stopping the 2nd or 3rd recording after the app is opened; never on the first.
 - It does not depend on how the reply voice is played, nor on sending while recording (both were switched to check).
   A question asked by hand also crashed right after the 3rd recording stopped.

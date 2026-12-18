@@ -297,3 +297,29 @@ test("vm wake: the waits file ends with the newest record even when the first wr
   assert.ok(e.until - Date.now() > 500000, "about 10 min left");
   w.sleep.on = false;
 });
+
+// 9.1.26: the watch's sound is chosen as 0 -> the text only, no TTS asked
+test("quiet: a vend with quiet gets the text and an answer without audio; no TTS request, no pieces", async () => {
+  const w = phoneWorld();
+  await paired(w);
+  const pcm = new Uint8Array(8000 * 2 * 2);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = (i * 7) & 255;
+  const wav = wavFromPcm(pcm, { rate: 8000 });
+  const PART = 3000, parts = Math.ceil(wav.length / PART);
+  w.send({ t: "vstart", id: "q1", rate: 8000, bytes: wav.length, parts });
+  for (let i = 0; i < parts; i++) w.send({ t: "vpart", id: "q1", i, b64: Buffer.from(wav.subarray(i * PART, (i + 1) * PART)).toString("base64") });
+  w.send({ t: "vend", id: "q1", quiet: true });
+  const tx = await w.next("answer_text", 20000, (m) => m.id === "q1");
+  assert.equal(tx.text, REPLY_TEXT);
+  const an = await w.next("answer", 20000, (m) => m.id === "q1");
+  assert.equal(an.audio, false);
+  await wait(200);
+  assert.equal(w.fake.log.tts.length, 0, "no TTS request");
+  assert.equal(w.toWatch.filter((m) => m.t === "audio_part").length, 0, "no pieces");
+  assert.ok(w.logs.some((l) => /quiet q1/.test(l)));
+  // the next question with sound gets its voice again
+  voice(w, "q2");
+  const an2 = await w.next("answer", 20000, (m) => m.id === "q2");
+  assert.equal(an2.audio, true);
+  assert.ok(w.fake.log.tts.length >= 1);
+});

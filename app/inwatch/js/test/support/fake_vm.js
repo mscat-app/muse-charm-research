@@ -8,18 +8,37 @@ import { NoiseXXResponder } from "../../src/noise.js";
 import { encodeServiceFrame, encodeServiceResponse, decodeServiceRequest, decodeServiceFrame } from "../../src/envelope.js";
 import { encodeNoiseFrames, NoiseFrameDecoder, randomChunkId } from "../../src/framing.js";
 import { encodeMessage, MessageDecoder } from "../../src/link.js";
-import { utf8Encode, utf8Decode, EMPTY, toU8 } from "../../src/bytes.js";
+import { utf8Encode, utf8Decode, EMPTY, toU8, b64Encode, b64Decode } from "../../src/bytes.js";
 
 export const VM_ID = "vm-test-1";
 export const REPLY_TEXT = "今日は晴れです。傘はいりません。";
+// the realtime voice call (/voice/realtime): what the fake Muse says back, and what it heard
+export const CALL_REPLY_TEXT = "はい、聞こえています。";
+export const CALL_HEARD_TEXT = "聞こえますか";
+export const CALL_SESSION_ID = "sess-fake-1";
+export const CALL_THREAD_ID = "thr-fake-1";
+
+/** 24 kHz PCM16LE mono: a 440 Hz tone (amplitude amp) of n samples, starting at sample `from`. */
+export function tone24k(n, from = 0, amp = 8000) {
+  const out = new Uint8Array(n * 2);
+  for (let i = 0; i < n; i++) { const v = Math.round(amp * Math.sin(2 * Math.PI * 440 * (from + i) / 24000)); out[2 * i] = v & 255; out[2 * i + 1] = (v >> 8) & 255; }
+  return out;
+}
 
 const later = (f, ms = 0) => setTimeout(f, ms);
 
 export class FakeMuse {
   constructor(provider, { mp3 = new Uint8Array(0), scenario = "normal" } = {}) {
     this.p = provider;
-    this.state = { access_token: "", refresh_token: "", node_id: "", vm_token: "", tts_mp3: mp3, scenario, wakeStatus: 403 };
-    this.log = { fetch_vms: [], refresh: [], upgrades: [], gadget_me: [], handshakes: 0, register: [], chat: [], subscribe: [], tts: [], link_result: [], resets: 0, errors: [], keepalives: [], wake: [], requests: [] };
+    this.state = { access_token: "", refresh_token: "", node_id: "", vm_token: "", tts_mp3: mp3, scenario, wakeStatus: 403,
+      // /voice/realtime: callMode "accept" | "refuse" (HTTP 403) | "error" (an error event before live) |
+      // "mismatch" (readiness for another call id) | "silent" (never live); callReplyMs of 24 kHz reply audio
+      // (100 ms deltas); callQuietFrames: silent appends after speech that end the user's turn;
+      // callEndAnswer / callEndStatus: the end-call's answer. asleep: false | "all" | "call" (upgrades with
+      // app_id only): the upgrade fails with asleepCode (13: "Permission denied", as WearPro says; or 502)
+      callMode: "accept", callReplyMs: 2000, callQuietFrames: 3, callEndAnswer: { ok: true, result: { ok: true } }, callEndStatus: 200,
+      asleep: false, asleepCode: 13 };
+    this.log = { fetch_vms: [], refresh: [], upgrades: [], gadget_me: [], handshakes: 0, register: [], chat: [], subscribe: [], tts: [], link_result: [], resets: 0, errors: [], keepalives: [], wake: [], requests: [], calls: [], endCalls: [] };
     this.tokenSeq = 0;
   }
 
@@ -77,9 +96,12 @@ export class FakeMuse {
   accept(url, headers, toClient, closeClient) {
     const q = url.split("?")[1] || "";
     const vm = decodeURIComponent((q.match(/vm_id=([^&]*)/) || [])[1] || "");
+    const appId = (q.match(/(?:^|&)app_id=([^&]*)/) || [])[1];
     const auth = headers.Authorization || headers.authorization || "";
     const authOk = auth === `Bearer ${this.state.vm_token}`;
-    this.log.upgrades.push({ path: url.replace(/^[a-z]+:\/\/[^/]+/, "").split("?")[0], vm_id: vm, auth_ok: authOk, user_agent: headers["User-Agent"] || headers["user-agent"] || null });
+    this.log.upgrades.push({ path: url.replace(/^[a-z]+:\/\/[^/]+/, "").split("?")[0], vm_id: vm, app_id: appId === undefined ? null : decodeURIComponent(appId), auth_ok: authOk, user_agent: headers["User-Agent"] || headers["user-agent"] || null });
+    const s = this.state;
+    if (s.asleep === "all" || (s.asleep === "call" && appId !== undefined)) return { status: s.asleepCode, reason: s.asleepCode === 13 ? "Permission denied" : "upgrade rejected" };
     if (!authOk) return { status: 401 };
     if (vm !== VM_ID) return { status: 403 };
     const conn = new VmConn(this, toClient, closeClient);
@@ -100,7 +122,7 @@ export class FakeMuse {
             const sab = new SharedArrayBuffer(bytes.length); new Uint8Array(sab).set(bytes);
             ws.onmessage({ data: sab, isBinary: true });
           }), () => later(() => { if (!closed) { closed = true; if (ws.onclose) ws.onclose({ code: 1000, reason: "" }); } }));
-          if (r.status !== 101) { if (ws.onerror) ws.onerror({ code: r.status, reason: "upgrade rejected" }); return; }
+          if (r.status !== 101) { if (ws.onerror) ws.onerror({ code: r.status, reason: r.reason || "upgrade rejected" }); return; }
           conn = r.conn;
           if (ws.onopen) ws.onopen();
         }, 1);
@@ -197,7 +219,7 @@ class VmConn {
     this.decoder = new NoiseFrameDecoder();
     this.messages = new MessageDecoder();
     this.controlId = null; this.subscribers = new Map(); this.uploads = new Map();
-    this.turnNo = 0; this.doneReplies = new Set();
+    this.turnNo = 0; this.doneReplies = new Set(); this.calls = new Map();
     this.phase = 0; this.closed = false;
     this.responder = new NoiseXXResponder(this.p);
     this.inbox = Promise.resolve();
@@ -236,8 +258,9 @@ class VmConn {
 
   async onFrame(service, fr) {
     const sid = fr.stream_id;
-    if (fr.kind === "reset") { this.m.log.resets++; this.subscribers.delete(sid); return; }
+    if (fr.kind === "reset") { this.m.log.resets++; this.subscribers.delete(sid); const c = this.calls.get(sid); if (c) { c.reset = true; this.calls.delete(sid); } return; }
     if (fr.kind === "body_chunk") {
+      if (this.calls.has(sid)) { this.callData(this.calls.get(sid), fr.value.data, fr.value.end_body); return; }
       if (sid === this.controlId) {
         if (!fr.value.data.length) this.m.log.keepalives.push({ service, end_body: fr.value.end_body, at: Date.now() }); // 9.1.25: the SDK keepalive
         for (const msg of this.messages.feed(fr.value.data)) this.onControl(msg);
@@ -262,6 +285,7 @@ class VmConn {
       this.respond(sid, 200, EMPTY, false);
       return;
     }
+    if (req.verb === "POST" && req.path.indexOf("/voice/realtime") === 0) { this.startCall(service, sid, req); return; }
     if (req.verb === "POST" && !req.end_body) { this.uploads.set(sid, { path: req.path, parts: [req.body], headers: req.headers }); return; }
     await this.onRequest(service, sid, req.path, req.verb, req.body, req.headers);
   }
@@ -300,6 +324,14 @@ class VmConn {
       this.respond(sid, 200, utf8Encode('{"ok":true,"result":{"muse_name":"Muse"}}'), true, [{ key: "content-type", value: "application/json" }]);
       return;
     }
+    if (path === "/voice/end-call" && verb === "POST") {
+      let req = null;
+      try { req = JSON.parse(utf8Decode(body)); } catch (e) { req = null; }
+      this.m.log.endCalls.push({ body: req, content_type: hdr["content-type"], x_app_id: hdr["x-app-id"], service, at: Date.now() });
+      const st = this.m.state;
+      this.respond(sid, st.callEndStatus, utf8Encode(JSON.stringify(st.callEndAnswer)), true, [{ key: "content-type", value: "application/json" }]);
+      return;
+    }
     if (path.indexOf("/api/voice/tts-stream") === 0) {
       const mid = decodeURIComponent((path.match(/message_id=([^&]*)/) || [])[1] || "");
       this.m.log.tts.push({ message_id: mid, accept: hdr.accept });
@@ -310,6 +342,108 @@ class VmConn {
       return;
     }
     this.respond(sid, 404);
+  }
+
+  // ---- /voice/realtime: one call (muse_voice_call_core.c's wire, as the tests of the SDK fake it)
+  startCall(service, sid, req) {
+    const hdr = {};
+    for (const h of req.headers || []) hdr[h.key.toLowerCase()] = h.value;
+    const q = req.path.split("?")[1] || "";
+    const call = {
+      sid, service, path: req.path, query_call_id: decodeURIComponent((q.match(/call_id=([^&]*)/) || [])[1] || ""),
+      content_type: hdr["content-type"], accept: hdr.accept, x_app_id: hdr["x-app-id"], first_body: utf8Decode(req.body), first_end: req.end_body,
+      lines: [], start: null, offer: null, appends: [], audio: [], buf: "", t0: Date.now(), liveAt: 0,
+      speechSeen: false, quiet: 0, replied: false, halfClosed: false, reset: false, sentEvents: [],
+    };
+    this.calls.set(sid, call);
+    this.m.log.calls.push(call);
+    if (this.m.state.callMode === "refuse") {
+      this.calls.delete(sid);
+      this.respond(sid, 403, utf8Encode('{"error":"forbidden"}'), true, [{ key: "content-type", value: "application/json" }]);
+      return;
+    }
+    this.respond(sid, 200, EMPTY, false, [{ key: "content-type", value: "application/x-ndjson" }]);
+    this.callData(call, req.body, req.end_body);
+  }
+
+  callEvents(call, evs) {
+    if (this.closed || call.halfClosed || call.reset) return;
+    for (const e of evs) call.sentEvents.push(e.type);
+    this.chunk(call.sid, utf8Encode(evs.map((e) => (typeof e === "string" ? e : JSON.stringify(e)) + "\n").join("")));
+  }
+
+  callData(call, data, end) {
+    call.buf += utf8Decode(data);
+    let i;
+    while ((i = call.buf.indexOf("\n")) >= 0) {
+      const line = call.buf.slice(0, i); call.buf = call.buf.slice(i + 1);
+      if (!line.trim()) continue;
+      let o = null;
+      try { o = JSON.parse(line); } catch (e) { this.m.log.errors.push("call: bad line"); continue; }
+      if (o.type !== "input_audio_buffer.append") call.lines.push(line);
+      if (o.type === "hatch.voice.call.start") { call.start = o; later(() => this.callAdmitted(call), 5); }
+      else if (o.type === "hatch.voice.capability.offer") call.offer = o;
+      else if (o.type === "input_audio_buffer.append") this.callAppend(call, o, line);
+    }
+    if (end) {
+      call.halfClosed = true;
+      this.calls.delete(call.sid);
+      this.chunk(call.sid, EMPTY, true);   // the media ends after the client's half-close
+    }
+  }
+
+  callAdmitted(call) {
+    const mode = this.m.state.callMode;
+    if (mode === "silent") return;
+    if (mode === "error") { this.callEvents(call, [{ type: "session.created" }, { type: "error", error: { type: "server_error", code: "backend_unavailable", message: "SECRET-SERVER-TEXT" } }]); return; }
+    call.liveAt = Date.now();
+    this.callEvents(call, [
+      { type: "session.created" },
+      { type: "hatch.voice.session", call_id: mode === "mismatch" ? "00000000-0000-4000-8000-000000000000" : call.start.call_id, session_id: CALL_SESSION_ID, thread_id: CALL_THREAD_ID, request_id: "r" },
+      // the server's quiet keepalive audio, before any reply: not the reply
+      { type: "continuous_audio_video.delta", audio_delta: { audio_frames: b64Encode(new Uint8Array(1920)), format: { rate: 24000, type: "" }, num_channels: 1, num_frames: 960 }, timestamp_ms: 0, response_id: "" },
+    ]);
+  }
+
+  callAppend(call, o, line) {
+    const pcm = b64Decode(o.audio || "");
+    let nonzero = false;
+    if (pcm) for (let k = 0; k < pcm.length; k++) if (pcm[k]) { nonzero = true; break; }
+    call.appends.push({ at: Date.now() - call.liveAt, bytes: pcm ? pcm.length : -1, line_bytes: line.length + 1, keys: Object.keys(o).join(","), nonzero });
+    if (call.audio.length < 400) call.audio.push(o.audio);
+    if (nonzero && !call.speechSeen) { call.speechSeen = true; this.callEvents(call, [{ type: "input_audio_buffer.speech_started", item_id: "item-1" }]); }
+    if (call.speechSeen && !nonzero && !call.replied && ++call.quiet >= this.m.state.callQuietFrames) {
+      call.replied = true;
+      this.callEvents(call, [{ type: "input_audio_buffer.speech_stopped", item_id: "item-1" }]);
+      later(() => this.callReply(call), 5);
+    }
+  }
+
+  callReply(call) {
+    const total = Math.round(this.m.state.callReplyMs * 24), per = 2400;
+    const delta = (from, n) => ({ type: "continuous_audio_video.delta", audio_delta: { audio_frames: b64Encode(tone24k(n, from)), format: { rate: 24000, type: "" }, num_channels: 1, num_frames: n }, timestamp_ms: Math.round(from / 24), response_id: "resp-1" });
+    const steps = [
+      [{ type: "conversation.item.input_audio_transcription.completed", item_id: "item-1", transcript: CALL_HEARD_TEXT },
+        { type: "hatch.voice.turn_started", submission_message_id: "sub-1", item_id: "item-1" },
+        { type: "response.created", response: { id: "resp-1", submission_message_id: "sub-1" } },
+        { type: "response.output_audio_transcript.delta", delta: CALL_REPLY_TEXT.slice(0, 3) },
+        // another rate is not taken; a 33 KiB line is skipped whole
+        { type: "continuous_audio_video.delta", audio_delta: { audio_frames: b64Encode(tone24k(800)), format: { rate: 16000, type: "" }, num_channels: 1 }, response_id: "resp-1" },
+        JSON.stringify({ type: "x.padding", pad: "p".repeat(33 * 1024) })],
+    ];
+    for (let from = 0; from < total; from += per) {
+      const n = Math.min(per, total - from), d = [delta(from, n)];
+      if (from === 0) d.push({ type: "response.output_audio.delta", delta: b64Encode(tone24k(n, from)), response_id: "resp-1" });   // the old form too: a duplicate
+      steps.push(d);
+    }
+    steps.push([{ type: "response.output_audio_transcript.done", transcript: CALL_REPLY_TEXT },
+      { type: "response.done", event_id: "e", response: { id: "resp-1", status: "completed" } },
+      { type: "hatch.voice.turn_settled", response_message_id: "sub-1", async_handoffs_pending: 0 }]);
+    // quiet keepalive audio after the reply (the server streams it all call long)
+    for (let k = 0; k < 5; k++) steps.push([{ type: "continuous_audio_video.delta", audio_delta: { audio_frames: b64Encode(new Uint8Array(1920)), format: { rate: 24000, type: "" }, num_channels: 1, num_frames: 960 }, response_id: "" }]);
+    let k = 0;
+    const go = () => { if (k < steps.length) { this.callEvents(call, steps[k++]); later(go, 3); } };
+    go();
   }
 
   events(evs, split = false) {

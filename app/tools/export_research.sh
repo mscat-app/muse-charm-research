@@ -213,6 +213,7 @@ inwatch/js/src/muse_turn.js port
 inwatch/js/src/converse.js port
 inwatch/js/src/muse_api.js port
 inwatch/js/src/muse_direct.js part
+inwatch/js/src/voice_call.js port
 cloud/test/unit/muse_turn.test.mjs port
 inwatch/js/test/unit/muse_turn.test.mjs port
 gadget/mac_setup/mac_pair.py adapt

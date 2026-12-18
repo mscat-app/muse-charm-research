@@ -37,7 +37,7 @@ Code: `app/logic/life.js` (watch) and `app/phone/muse_phone_tail.js` (iPhone).
 - Switch breakdown (median): Stop -> destroy 0.06 s, destroy -> stream end 0.17 s, opening a local file -> Start 0.06 s.
 - `onended` is accurate (a 4.15 s MP3 ran exactly 4.15 s from Start to OnEnded).
 
-## 4. Fix: cut in a pause (built; tuning on the real watch still to do)
+## 4. Fix: cut in a pause (confirmed on the real watch)
 - Read `global_gain` (a loudness hint) from each MP3 frame's side information. No decoding is needed, only bit reads.
 - Four or more quiet frames in a row (96 ms) count as a pause. Pick the best pause between 0.55x and 1.25x of the wanted
   piece size and cut there.
@@ -54,6 +54,8 @@ Code: `app/logic/life.js` (watch) and `app/phone/muse_phone_tail.js` (iPhone).
 
 - Whether the threshold (the 75th-percentile loudness minus 14) suits Muse's real voice will be checked in the watch logs.
   The watch logs how many ms after the previous piece ended it started the next.
+- Result on the real watch (2026-12-18, Muse's real replies): 122 cuts, each in a pause of 96-480 ms; 120 ms and 144 ms
+  were the most common. More in [20](20_speed_and_stability.md).
 
 ## 5. Not used
 - **Playing one file while it grows**: the watch player reads the file size when it opens it, so data added later is

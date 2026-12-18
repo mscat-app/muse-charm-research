@@ -83,13 +83,15 @@ function applyDiag() {
 }
 const errText = (x) => String((x && (x.code != null ? 'code ' + x.code : (x.message || x.data))) || x).slice(0, 24)
 function shipLogs() {
+  // 9.1.29: a POST that never answers (WearPro frozen by iOS, 2026-12-18) must not hold the log forever
+  if (LS.busy && Date.now() - (LS.busyAt || 0) > 20000) { LS.busy = false; if (LS.batch) LS.q = LS.batch.concat(LS.q).slice(-300); LS.batch = null }
   if (!LS.q.length || LS.busy || Date.now() < LS.offUntil) return
   const batch = LS.q.splice(0, 60)
-  LS.busy = true
+  LS.busy = true; LS.busyAt = Date.now(); LS.batch = batch
   // a batch the Mac did not take goes back to the front of the queue (still capped at 300 lines)
-  const back = (x) => { LS.busy = false; LS.offUntil = Date.now() + 30000; LS.q = batch.concat(LS.q).slice(-300); diag('mac NG ' + errText(x)) }
+  const back = (x) => { if (LS.batch !== batch) return; LS.batch = null; LS.busy = false; LS.offUntil = Date.now() + 30000; LS.q = batch.concat(LS.q).slice(-300); diag('mac NG ' + errText(x)) }
   fetch.fetch({ url: LOGSHIP, method: 'POST', header: { 'Content-Type': 'text/plain; charset=utf-8' }, data: batch.join('\n'), timeout: 5000 })
-    .then((r) => { if (!r || r.code !== 200) back(r); else { LS.busy = false; if (!LS.okOnce) { LS.okOnce = true; diag('mac OK') } } }, back)
+    .then((r) => { if (LS.batch !== batch) return; if (!r || r.code !== 200) back(r); else { LS.batch = null; LS.busy = false; if (!LS.okOnce) { LS.okOnce = true; diag('mac OK') } } }, back)
 }
 function shipNow() { try { if (LS.soon) { clearTimeout(LS.soon); LS.soon = null } ; shipLogs() } catch (e) {} }
 function memNow(tag) {
@@ -139,7 +141,7 @@ if (LOGSHIP) {
       } catch (e) { /* never break the app for a log line */ }
     }
     setInterval(shipLogs, 3000)
-    console.log('logship: on (9.1.25)')
+    console.log('logship: on (9.1.46)')
   } catch (e) { /* console not writable: logs stay on the watch only */ }
 }
 
@@ -247,7 +249,34 @@ function onPhone(raw) {
       } catch (e) { console.log('phone: could not retire the watch copy ' + e) }
       break
     case 'ident_bad': PH.handing = false; break
-    case 'audio_part': vqAdd(o); return
+    case 'stress':
+      // 9.1.46 (case B, the app vanished while a reply played): the phone's stress run sends a quiet test
+      // reply through the same pieces as Muse's; the watch waits for it as for an answer and plays it
+      if (!S.shown || !(S.mode === 'idle' || S.mode === 'doze')) { console.log('stress: round ' + o.k + ' skipped (mode ' + S.mode + ')'); return }
+      console.log('stress: round ' + o.k + ' of ' + o.n + ' (' + o.id + ')')
+      think(null, () => phoneAnswer(o.id, Date.now()), true)
+      return
+    case 'audio_part':
+      vqAdd(o)
+      // 2026-12-17 lab: a reply to a vend with call:true (a live voice call on the phone) may send its voice
+      // before any text; phoneAnswer waits for the text, so the first piece stands in for it once
+      if (S.vq && S.vq.id === o.id && S.vq.call && !S.vq.texted) {
+        S.vq.texted = true
+        console.log('phone: call reply: the voice came before the text; playing it now')
+        o = { t: 'answer_text', id: o.id, text: '…', fromVoice: true }
+        break
+      }
+      return
+    case 'answer_text':
+      if (S.vq && S.vq.id === o.id) {
+        if (S.vq.texted && S.vq.call) {
+          console.log('phone: call reply text after its voice (' + String(o.text || '').length + ' chars)')
+          if (S.mode === 'talk' && S.talkSet && o.text) S.talkSet(String(o.text))      // the bubble gets the words now
+          return
+        }
+        S.vq.texted = true
+      }
+      break
     case 'audio_fail': if (S.vq && S.vq.id === o.id) { S.vq.failed = true; vqPump() } return
     case 'error':
       if (S.vq && S.vq.id === o.id && S.vq.go) vqStop('error ' + (o.why || ''))
@@ -271,7 +300,7 @@ function handOver() {
   console.log('phone: handing the pairing over (' + (sget(IDENT_KEY) ? 'own copy' : 'backup') + ')')
   phoneSend({ t: 'ident', id, rand: watchRand() }).then((r) => { if (!r.ok) { PH.handing = false; console.log('phone: handover not delivered ' + r.code) } })
 }
-const PHONE_VER = 'phone-9.1.25'
+const PHONE_VER = 'phone-9.1.46'
 function phoneRestart() {
   PH.ready = false; PH.paired = false; PH.boot = null; PH.seq = 0
   PH.started = false; PH.asked = true; PH.askUntil = 0; PH.startAt = 0; PH.heardAt = 0
@@ -296,7 +325,7 @@ function phoneInit() {
     const t = Date.now()
     phoneSend({ t: 'ping', rand: watchRand() })
     setTimeout(() => {
-      if (PH.heardAt && PH.heardAt >= t) { PH.started = true; console.log('phone: script already running'); phoneSend({ t: 'hello', v: '9.1.25', rand: watchRand(), holdS: shownHoldS() }); return }
+      if (PH.heardAt && PH.heardAt >= t) { PH.started = true; console.log('phone: script already running'); phoneSend({ t: 'hello', v: '9.1.46', rand: watchRand(), holdS: shownHoldS() }); return }
       diag('ping: no answer'); PH.startAt = 0; phoneInit()
     }, 3000)
     return
@@ -305,7 +334,7 @@ function phoneInit() {
   try { FT = FT || pmod('@system.filetrans') } catch (e) { FT = null }
   if (!PH.listening) { PH.listening = true; try { MC.on('server-worker', onPhone) } catch (e) { console.log('phone: mc.on threw ' + e) } }
   PH.started = true
-  const hello = () => phoneSend({ t: 'hello', v: '9.1.25', rand: watchRand(), holdS: shownHoldS() }).then((r) => { console.log('phone: hello ' + (r.ok ? 'sent' : 'not sent ' + r.code) + ' in ' + r.ms + ' ms'); diag('hello ' + (r.ok ? 'OK' : 'NG ' + r.code)) })
+  const hello = () => phoneSend({ t: 'hello', v: '9.1.46', rand: watchRand(), holdS: shownHoldS() }).then((r) => { console.log('phone: hello ' + (r.ok ? 'sent' : 'not sent ' + r.code) + ' in ' + r.ms + ' ms'); diag('hello ' + (r.ok ? 'OK' : 'NG ' + r.code)) })
   try {
     SERVER.start({
       success: (d) => { console.log('phone: script started ' + JSON.stringify(d)); diag('start ' + JSON.stringify(d).slice(0, 24)); setTimeout(hello, 1500) },
@@ -313,7 +342,7 @@ function phoneInit() {
     })
   } catch (e) { console.log('phone: start threw ' + e) }
 }
-// iOS freezes a background app ~30 s after the last Bluetooth traffic (SDK zephyr/AGENTS.md, "the
+// iOS freezes a background app ~30 s after the last Bluetooth traffic (SDK private notes, "the
 // keepalive"); a message from the watch wakes it. While a conversation is going (a question in the
 // last 2 min, Muse thinking or talking, a held question) the watch sends one every NUDGE_MS.
 // 9.1.25 (keep Muse awake only around app use): while the app is shown and
@@ -408,10 +437,60 @@ function toUlaw(pcm) {     // Uint8Array of 16-bit little-endian samples -> Uint
   for (let i = 0; i < n; i++) { let v = pcm[2 * i] | (pcm[2 * i + 1] << 8); if (v & 0x8000) v -= 0x10000; out[i] = ulawByte(v) }
   return out
 }
+// 9.1.28: where the talk ends. Every streamed read
+// is cut into 20 ms blocks; a block is speech when its mean level is VAD_OVER_DB over the quietest blocks so far
+// (the floor starts at -54 dBFS, as the talk may begin at once, and creeps up 2.5 dB/s to follow a louder room)
+// and above VAD_MIN_DB. After speech (3 blocks in a row,
+// past the first 200 ms), VAD_END_MS without speech ends the question. Reads come every 0.7 s, so it ends
+// 1.2-1.9 s after the last word; before 9.1.28 every question took the full 10 s (2026-12-18: 1 s of words).
+// Levels from one phone log: room about -45 dBFS, speech -27 dBFS.
+// 9.1.46: in a quiet room spoken words reach only -37..-47 dBFS (loudest block per 0.5 s), so
+// the floor of the bar is -50 now (was -45: the first question then ran the full 10 s, "none heard"); the room
+// was -64..-69, its bumps up to -49 (single blocks).
+const VAD_BLOCK = 160, VAD_END_MS = 1200, VAD_MIN_DB = -50, VAD_OVER_DB = 9, VAD_KEEP_MS = 400
+// 9.1.30: once words are heard, the file is read every STREAM_FAST_MS (not 700), so the end is seen sooner
+const STREAM_FAST_MS = 300
+// 9.1.46: no words at all in the first VAD_NONE_MS: the question ends there and is not sent (2026-12-18: 15 of
+// 31 recordings ran the full 10 s with words 2-4% of the time, e.g. the crown turned and nobody spoke, and that
+// quiet went to Muse). `none` is false while the function button is held down (then the let-go ends it).
+// 9.1.46: three spoken questions were ended as "no words" after 3 s. Now it waits 4 s of
+// sound, and only ends when hardly anything was loud (VAD_NONE_LOUD blocks over the bar, even apart): words
+// that never made 3 blocks in a row still count. v.line keeps the loudest block of each 500 ms for the log.
+const VAD_NONE_MS = 4000, VAD_NONE_LOUD = 3
+function vadNew() { return { noise: VAD_MIN_DB - VAD_OVER_DB, run: 0, heard: false, quiet: 0, ms: 0, speechMs: 0, done: false, peak: -99, none: false, loud: 0, line: [] } }
+function vadFeed(v, pcm, noneOk) {   // pcm: 16-bit little-endian bytes; true once the question has ended
+  const n = pcm.length >> 1
+  for (let b = 0; b + VAD_BLOCK <= n; b += VAD_BLOCK) {
+    let sum = 0
+    for (let i = b; i < b + VAD_BLOCK; i++) { let s = pcm[2 * i] | (pcm[2 * i + 1] << 8); if (s & 0x8000) s = 0x10000 - s; sum += s }
+    const db = sum > 0 ? 20 * Math.log(sum / VAD_BLOCK / 32768) / Math.LN10 : -99
+    v.ms += 20
+    if (db > v.peak) v.peak = db
+    const li = Math.floor((v.ms - 20) / 500)
+    if (li < 24) v.line[li] = Math.max(v.line[li] == null ? -99 : v.line[li], Math.round(db))
+    if (db < v.noise) v.noise = db; else v.noise += 0.05
+    if (v.ms > 200 && db > Math.max(VAD_MIN_DB, v.noise + VAD_OVER_DB)) {
+      v.run++; v.quiet = 0; v.loud++
+      if (v.run >= 3) { v.heard = true }
+      if (v.heard) v.speechMs += 20
+    } else {
+      v.run = 0
+      if (v.heard) { v.quiet += 20; if (v.quiet >= VAD_END_MS) { v.done = true; return true } }
+    }
+    if (!v.heard && v.run === 0 && noneOk !== false && v.ms >= VAD_NONE_MS && v.loud < VAD_NONE_LOUD) { v.none = true; v.done = true; return true }
+  }
+  return false
+}
+// the bytes that may go now: all of them, except quiet past VAD_KEEP_MS after the words (it may be the end)
+function holdSafe(st) {
+  const v = st.vad
+  if (v && v.heard && v.quiet > VAD_KEEP_MS) return Math.min(st.pos, Math.round((v.ms - v.quiet + VAD_KEEP_MS) * 16))
+  return st.pos
+}
 function startStream(uri) {
   const st = { id: 'q' + Date.now().toString(36), uri, pos: 0, parts: [], buf: null, sent: 0, slow: 0, reads: 0, empty: 0,
     flying: [], ok: true, ignoresPos: null, head: null, t0: Date.now(), timer: null, busy: false, why: '',
-    waiting: [], maxFly: 0, maxRead: 0 }
+    waiting: [], maxFly: 0, maxRead: 0, vad: vadNew(), sizes: [], during: 0, cutAt: null, kept: 0, fast: false }
   phoneSend({ t: 'vstart', id: st.id, rate: PCM_RATE, enc: 'ulaw', stream: true, rand: watchRand() })
   const queue = (u8, last) => {
     // collect mu-law bytes; send a part when PART_BYTES are ready (or all of it at the end)
@@ -424,6 +503,15 @@ function startStream(uri) {
       send(i)
     }
   }
+  // 9.1.30: send the held PCM up to byte `upTo` (st.kept = bytes sent so far)
+  const release = (upTo) => {
+    const n = Math.min(st.hold ? st.hold.length : 0, (upTo - st.kept) & ~1)
+    if (n <= 0) return
+    queue(toUlaw(st.hold.subarray(0, n)), false)
+    st.hold = st.hold.slice(n)
+    st.kept += n
+  }
+  st.release = release
   // 2026-12-17: the app died while streaming the second question with 5 parts in flight and
   // reads taking 0.5 s (the JS fell behind: its own clock ran 7 s late). Like sendParts, at most
   // STREAM_FLY parts are in flight now; the rest wait their turn.
@@ -461,28 +549,64 @@ function startStream(uri) {
       }
       if (!st.head && u.length >= 16) st.head = u.slice(0, 16)
       const even = last ? u.length - (u.length & 1) : u.length - (u.length & 1)
-      if (even > 0) { st.pos += even; queue(toUlaw(u.subarray(0, even)), last) }
-      else { st.empty++; if (last) queue(new Uint8Array(0), true) }
+      if (even > 0) {
+        st.pos += even
+        const chunk = u.subarray(0, even)
+        // 9.1.28: the end of speech ends the question (not while the function button is held down).
+        // 9.1.29: the reads after the stop are measured too (for the log), they only cannot end it
+        if (st.reads <= 24) st.sizes.push(Math.round((Date.now() - st.t0) / 100) / 10 + 's:' + even + (last ? 'L' : ''))
+        if (!last) st.during += even
+        // 9.1.30: the quiet after the words is held back, not sent at once: the link carries ~10 KB/s, so
+        // 1-2 s of quiet cost 1-2 s before the phone has the question. Past VAD_KEEP_MS of quiet the bytes
+        // wait in st.hold; words again send them after all; the end of speech drops them.
+        st.hold = st.hold && st.hold.length ? concat2(st.hold, chunk) : chunk.slice()
+        if (st.vad && !st.vad.done && vadFeed(st.vad, chunk, !(S.fnHeld && S.keyUpSeen)) && !last) {
+          const v = st.vad
+          st.cutAt = holdSafe(st)
+          if (v.none) console.log('listen: no words in the first ' + VAD_NONE_MS + ' ms (room ' + Math.round(v.noise) + ' dBFS, loudest ' + Math.round(v.peak) + ', ' + v.loud + ' loud blocks, loudest per 0.5 s ' + v.line.join(' ') + '): the question ends and is not sent')
+          else console.log('listen: the end of speech: ' + VAD_END_MS + ' ms quiet after ' + v.speechMs + ' ms of speech, at ' + v.ms + ' ms (room ' + Math.round(v.noise) + ' dBFS, loudest ' + Math.round(v.peak) + ')')
+          // held down: the let-go ends it (only once a keyup has ever come; a watch without keyups never holds it)
+          if (!(S.fnHeld && S.keyUpSeen)) setTimeout(() => stopListening(), 0)
+        }
+        if (st.vad.heard && !st.fast && !last && st.timer && !st.finishing) { st.fast = true; clearInterval(st.timer); st.timer = setInterval(() => { pull(false) }, STREAM_FAST_MS) }
+        release(st.cutAt != null ? Math.min(st.cutAt, holdSafe(st)) : holdSafe(st))
+      }
+      else st.empty++
       if (!last && st.empty >= 5 && st.pos === 0) { st.ok = false; st.why = 'the file stays empty while recording' }
     } catch (e) { st.ok = false; st.why = 'read ' + why(e) }
     st.busy = false
   }
   st.timer = setInterval(() => { pull(false) }, STREAM_MS)
   st.finish = async () => {
+    st.finishing = true
     clearInterval(st.timer)
     while (st.busy) await wait(50)
     // the rest of the file in 16 KB reads, until a read comes back short
-    for (let k = 0; st.ok && k < 30; k++) { st.lastGot = 0; await pull(true); if (st.lastGot < 16000) break }
+    // 9.1.30: ended by the end of speech, the rest of the file is the quiet that is cut anyway;
+    // otherwise (a tap, the 10 s cap) everything is read and sent, the held quiet too
+    if (st.cutAt == null) { for (let k = 0; st.ok && k < 30; k++) { st.lastGot = 0; await pull(true); if (st.lastGot < 16000) break } ; release(st.pos) }
+    else release(st.cutAt)
+    queue(new Uint8Array(0), true)
     while (st.flying.length || st.waiting.length) await (st.flying.length ? Promise.race(st.flying) : wait(50))
     console.log('phone: streamed ' + st.parts.length + ' parts (' + st.pos + ' pcm bytes, ' + st.reads + ' reads, slowest ' + st.maxRead + ' ms, at most ' + st.maxFly + ' in flight, ' + st.slow + ' not confirmed), ' +
-      (st.ok ? 'ok' : 'stopped: ' + st.why) + ', ' + (Date.now() - st.t0) + ' ms after the start')
-    if (st.ok && st.parts.length) await phoneSend({ t: 'vend', id: st.id, parts: st.parts.length, bytes: st.pos })
+      (st.ok ? 'ok' : 'stopped: ' + st.why) + ', ' + (Date.now() - st.t0) + ' ms after the start, speech ' + (st.vad.heard ? st.vad.speechMs + ' ms' : 'none heard') + ', loudest per 0.5 s ' + st.vad.line.join(' '))
+    // 9.1.29: how much of the recording could be read while it was still recording (the end of speech needs it)
+    console.log('listen: ' + st.during + ' of ' + st.pos + ' bytes read while recording; room ' + Math.round(st.vad.noise) + ' dBFS, loudest ' + Math.round(st.vad.peak) + ', reads ' + st.sizes.join(' '))
+    if (st.cutAt != null) console.log('listen: ' + Math.max(0, st.pos - st.kept) + ' bytes of quiet after the words not sent')
+    if (st.ok && st.parts.length) await phoneSend(withQuiet({ t: 'vend', id: st.id, parts: st.parts.length, bytes: st.kept }))
     return st.ok && st.parts.length > 0
+  }
+  // 9.1.46: nothing heard: stop reading, send nothing more, and tell the phone to forget the parts
+  st.drop = () => {
+    st.finishing = true
+    clearInterval(st.timer)
+    st.waiting.length = 0
+    phoneSend(withQuiet({ t: 'vend', id: st.id, none: true }))
   }
   st.resend = async (list) => {
     for (const i of list) if (st.parts[i]) send(i)
     while (st.flying.length || st.waiting.length) await (st.flying.length ? Promise.race(st.flying) : wait(50))
-    await phoneSend({ t: 'vend', id: st.id, parts: st.parts.length, bytes: st.pos })
+    await phoneSend(withQuiet({ t: 'vend', id: st.id, parts: st.parts.length, bytes: st.kept }))
   }
   return st
 }
@@ -506,10 +630,11 @@ async function sendParts(id, b, only) {
     await Promise.race(flying)
   }
   console.log('phone: sent ' + list.length + ' parts in ' + (Date.now() - t0) + ' ms (' + slow + ' not confirmed)')
-  await phoneSend({ t: 'vend', id })
+  await phoneSend(withQuiet({ t: 'vend', id }))
 }
 async function phoneBrain(clip) {
   const id = 'q' + Date.now().toString(36)
+  if (quietNow()) console.log('phone: sound chosen as 0 (おと なし): asking for the text only, no reply voice')
   // hear() hands over only where the recording is (9.1.23); the WAV is made only if it has to be sent whole
   let b = clip && clip.lazyPcm ? null : new Uint8Array(clip)
   const wavNow = async () => {
@@ -540,8 +665,16 @@ async function phoneBrain(clip) {
     console.log('phone: streaming did not work (' + (m1 ? m1.t + ' ' + (m1.why || '') : 'no answer') + '); sending the whole recording')
   }
   if (!(await phoneReady(15000))) { PH.fails++; PH.failAt = Date.now(); throw new Error('phone not ready') }
+  // 9.1.46: the phone script was restarting (a new version); the streamed question reached it late and
+  // was taken ("thinking" for the stream's id), while the whole recording, sent again under a new id, got
+  // "busy": the watch said sorry and the answer to the first came to nobody. A late "thinking" for the
+  // stream's id now counts: that question goes on, and nothing is sent again.
+  const late = st && st.id
+  const lateTaken = (x) => !!late && x.id === late && x.t === 'thinking'
+  const lateGo = (why) => { console.log('phone: the streamed question was taken after all (' + why + ', ' + (Date.now() - t0) + ' ms); its answer is used'); return phoneAnswer(late, t0) }
+  if (late && await phoneWait(lateTaken, 0)) return lateGo('before sending again')
   await wavNow()
-  const isTurn = (x) => x.id === id && ['thinking', 'vmissing', 'error'].includes(x.t)
+  const isTurn = (x) => (x.id === id && ['thinking', 'vmissing', 'error'].includes(x.t)) || lateTaken(x)
   let m = null
   // first try once per run: hand the .pcm file over whole (filetrans), as the translate app does
   if (PH.pushOk !== false && FT && typeof FT.push === 'function') {
@@ -549,12 +682,12 @@ async function phoneBrain(clip) {
       const r = await Promise.race([Promise.resolve(FT.push({ local: REC_PCM, remote: REC_PCM })).then(() => 'ok', (e) => 'fail ' + JSON.stringify(e)), wait(15000).then(() => 'timeout')])
       console.log('phone: file push ' + r + ' in ' + (Date.now() - t0) + ' ms')
       if (r === 'ok') {
-        await phoneSend({ t: 'vend', id, file: REC_PCM, bytes: S.recBytes || 0, rate: PCM_RATE, rand: watchRand() })
+        await phoneSend(withQuiet({ t: 'vend', id, file: REC_PCM, bytes: S.recBytes || 0, rate: PCM_RATE, rand: watchRand() }))
         m = await phoneWait(isTurn, 8000)
       }
     } catch (e) { console.log('phone: file push threw ' + e) }
-    PH.pushOk = !!(m && m.t === 'thinking')
-    if (!PH.pushOk) m = null
+    if (m && lateTaken(m)) { /* the streamed one was taken: the push itself is not judged */ }
+    else { PH.pushOk = !!(m && m.t === 'thinking'); if (!PH.pushOk) m = null }
   }
   // otherwise base64 parts; the phone names what is missing, up to three more rounds
   for (let round = 0; !m && round < 4; round++) {
@@ -565,13 +698,23 @@ async function phoneBrain(clip) {
     if (m && m.t === 'vmissing') { m = null; continue }
     break
   }
+  if (m && m.t === 'thinking' && m.id === late) return lateGo('while sending again')
+  // "busy" for the new id: the phone is on the streamed one; its "thinking" may come a moment later
+  if (late && m && m.t === 'error' && /busy/.test(String(m.why || ''))) { const lt = await phoneWait(lateTaken, 5000); if (lt) return lateGo('the new id was busy') }
   if (!m || m.t !== 'thinking') { PH.fails++; throw new Error(m ? m.why || m.t : 'phone silent') }
   console.log('phone: voice handed over in ' + (Date.now() - t0) + ' ms')
   return phoneAnswer(id, t0)
 }
 // ---- the reply voice in pieces (9.1.9): the phone pushes muse_reply_pK.mp3 files while Muse is still
 // making the voice; they play one after another (onended, or their length if that never fires)
-function vqNew(id) { S.vq = { id, parts: {}, next: 0, playing: false, go: false, finished: false, failed: false, tok: 0, t0: Date.now(), first: 0 }; return S.vq }
+function vqNew(id) { S.vq = { id, parts: {}, next: 0, playing: false, go: false, finished: false, failed: false, tok: 0, t0: Date.now(), first: 0, call: CALLF.on }; return S.vq }
+// a piece's length in ms: audio_part.ms, else for a WAV piece (2026-12-17: the live-call reply sends 8 kHz 16-bit
+// WAV) its bytes after the 44-byte header, else 3 s; only for the timer that stands in for a missing onended
+function pieceMs(p) {
+  if (p.ms > 0) return p.ms
+  if (/\.wav$/i.test(String(p.uri || '')) && p.bytes > 44) return Math.round((p.bytes - 44) * 1000 / (2 * (p.rate || PCM_RATE)))
+  return 3000
+}
 function vqAdd(o) {
   const q = S.vq
   if (!q || q.id !== o.id || q.finished) return
@@ -584,7 +727,7 @@ function vqStop(why) {
   if (!q || q.finished) return
   q.finished = true; q.playing = false; q.tok++
   console.log('phone: voice ' + why + ' (' + q.next + ' pieces played)')
-  try { if (S.player) { S.player.onended = null; S.player.onplay = null } } catch (e) {}
+  try { if (S.player) { S.player.onended = null; S.player.onplay = null; S.player.onerror = null } } catch (e) {}
   memNow('after the answer')
 }
 function vqPump() {
@@ -610,21 +753,26 @@ function vqPump() {
     if (q.tok !== tok || q.finished) return
     clearTimeout(timer)
     q.tok++; q.playing = false; q.endAt = Date.now(); q.endBy = by
+    if (q.lab) q.lab('end', q.next, by)
     const was = q.parts[q.next]
     q.next++
     if (was && was.last) { vqStop('done'); return }
     vqPump()
   }
   voice('', p.uri)
-  timer = setTimeout(() => end('timer'), (p.ms || 3000) + 600)       // in case onended does not come
+  const pms = pieceMs(p)
+  timer = setTimeout(() => end('timer'), pms + 600)       // in case onended does not come
   try {
     S.player.onended = () => end('onended')
     // the length counts from the real start, so a slow start does not cut the piece short
     S.player.onplay = () => {
       if (q.tok !== tok) return
+      if (q.lab) q.lab('play', q.next)
       if (!q.startLogged) { q.startLogged = true; console.log('phone: the player started ' + (Date.now() - t0) + ' ms after play()') }
-      clearTimeout(timer); timer = setTimeout(() => end('timer'), (p.ms || 3000) + 300)
+      clearTimeout(timer); timer = setTimeout(() => end('timer'), pms + 300)
     }
+    // logged only (2026-12-17 lab): a format the player does not take shows here; the timer still moves on
+    S.player.onerror = function (e, c) { if (q.tok === tok) console.log('phone: piece ' + q.next + ' player error ' + labErr(e, c)) }
   } catch (e) {}
 }
 const vqBusy = () => !!(S.vq && S.vq.go && !S.vq.finished)
@@ -637,7 +785,7 @@ async function phoneAnswer(id, t0) {
   if (a.t === 'error' && a.held) {
     PH.held = id
     console.log('phone: Muse asleep, question ' + id + ' held for ' + a.holdS + ' s')
-    S.wakeText = 'Muse をおこしてるよ。iPhone の Muse アプリで ひとこと話しかけてね'
+    S.wakeText = 'Muse がねてるの。iPhone の Muse アプリで ひとこと話しかけて おこしてね'
     const b = await phoneWait((x) => x.id === id && (x.t === 'answer_text' || x.t === 'answer' || x.t === 'held_drop' || (x.t === 'error' && !x.held)), ((a.holdS || 180) + 30) * 1000)
     PH.held = null; S.wakeText = ''
     if (!b || b.t === 'held_drop') { phoneSend({ t: 'drop_held' }); vqStop('asleep'); const er = new Error('Muse asleep'); er.asleep = true; throw er }
@@ -694,6 +842,12 @@ function createVolume(env) {
     label: (n) => (n === 0 ? 'おと なし' : 'おと ' + n + ' / ' + N),
   }
 }
+// 9.1.26 (idea from a review of the official Muse Charm): with the sound
+// chosen as 0 in the app (おと なし), the phone asks Muse for the text only, no reply voice: the answer
+// comes sooner and no MP3 pieces come over the link or into the watch's memory. Not chosen = not quiet.
+function quietNow() { return VOLC.chosen() && VOLC.get() === 0 }
+// 2026-12-17 lab: withCall (the test switch {"call": true}, see the lab section) adds call:true to the same vends
+function withQuiet(o) { if (quietNow()) o.quiet = true; return withCall(o) }
 // an ON/OFF switch kept in storage
 function createSwitch(env, key, def, name) {
   let on = def
@@ -718,7 +872,7 @@ const KEEPON_KEY = 'muse.keepOn'
 // 9.1.25 review (private_notes 5-1): how long the shown app keeps
 // Muse awake after the last use (a touch, the crown, a question, the app coming to the screen). Storage
 // 'muse.keepMuseMin': 2 or 10 minutes, or 0 = all the while the app is shown (also in the in-app standby
-// drawing: hours of a VM kept up, which the SDK does not do, esp32/AGENTS.md 1003-1005). It is set in the
+// drawing: hours of a VM kept up, which the SDK does not do, private notes 1003-1005). It is set in the
 // app; until it is set it is 10. No panel row for it yet; 9.1.25 review 2: set() and
 // next() are there for that row (like createSwitch), so a change works at once, not only at the next start.
 const KEEP_MUSE_KEY = 'muse.keepMuseMin'
@@ -940,6 +1094,9 @@ function setLevel(p) {
   // no p.volume any more: it had no effect, and the two freezes came after clips played with it set
 }
 function voice(id, src) {
+  if (!id && !src) return 0   // 9.1.46: words only
+  // 2026-12-17 lab: while the playback lab runs, Muse's own clips stay silent (the lab owns the sound)
+  if (id && LAB.running) return VOICE_MS[id] || 1500
   // 9.1.24: murmurs off -> the lines Muse says by itself stay silent (the mouth still moves as long)
   if (id && !src && !MUR.allow(id)) { console.log('murmur off: ' + id + ' not said'); return VOICE_MS[id] || 1500 }
   try {
@@ -1392,7 +1549,11 @@ function autotestPoll() {
       try { storage.set(AT_KEY, on) } catch (e) {}
     }
     AT.on = on
+    callSwitch(on && c.call === true)
     if (!on) return
+    // 2026-12-17 playback lab: {"lab": "play"} runs it once (again when "labRun" changes); no question runs then
+    if (c.lab) { labWant(String(c.lab) + ':' + (c.labRun == null ? '' : c.labRun), String(c.lab), 'autotest'); return }
+    if (c.ask === false) return             // switches only, no question runs (e.g. {"on": true, "call": true, "ask": false})
     AT.every = Math.max(60, +c.every || 180); AT.count = +c.count || 0
     // experiment switches from the Mac (2026-12-17): "stream": false sends the recording only after it ends
     if (!!AT.keepRec !== (c.keepRec === true)) { AT.keepRec = c.keepRec === true; console.log('autotest: one recorder for every question ' + (AT.keepRec ? 'on' : 'off')) }
@@ -1413,6 +1574,307 @@ function autotestCue() {
   AT.cueId = 'r' + AT.done + '-' + new Date().toTimeString().slice(0, 8)
   console.log('autotest: recording, asking the Mac to speak (' + AT.cueId + ')')
   fetch.fetch({ url: AUTOTEST + '/cue?id=' + AT.cueId, timeout: 4000 }).then(() => {}, (e) => console.log('autotest: cue failed ' + why(e)))
+}
+
+// ---------------------------------------------------------------- playback-format lab (2026-12-17)
+// private_notes (a private note sections 2 and 6): which
+// formats the watch's player takes, the gap per piece switch with one player (the vqPump way) and with two in
+// turn, and what live:// does. OFF unless the Mac's test bench says {"on": true, "lab": "play"} (GET /autotest;
+// "lab": "live" runs only the live:// part; a new "labRun" value runs it again) or storage 'muse.lab' is 'play'
+// or 'live' (one run, then the key is deleted); never from normal use. While it runs,
+// Muse's own clips are silent and no test question is asked. Memory (768 KB JS heap): no clip is read into JS;
+// the player gets URIs only, and the copies for internal:// are made by file.copy (they stay in internal://files/lab,
+// about 200 KB, overwritten by the next run: the file module has no delete). Emulator 2026-12-17: a live:// open
+// removes the files it read and their folder, so live:// is only ever pointed at the lab's own liveN folders.
+// The clips: tools/make_lab_audio.py -> src/assets/lab/. One line per test, then 'LAB DONE ...' or 'LAB FAIL <why>'.
+const LAB_KEY = 'muse.lab'
+const LAB_DIR = '/assets/lab/'
+const LAB_CLIPS = [   // name, file, expected ms (afinfo)
+  ['pcm16 8k', 'tone_w8k16.wav', 1000], ['pcm8u 8k', 'tone_w8k8.wav', 1000], ['mulaw 8k', 'tone_w8kmu.wav', 1000],
+  ['pcm16 16k', 'tone_w16k16.wav', 1000], ['pcm16 24k', 'tone_w24k16.wav', 1000], ['ima-adpcm 8k', 'tone_w8kima.wav', 1010],
+  ['aac m4a', 'tone_aac.m4a', 1000], ['aac adts', 'tone_aac.aac', 1067], ['mp3 24k 128k', 'tone_mp3.mp3', 1056],
+]
+const LAB_SEQ_N = 10
+const LAB = { running: false, ran: '', t0: 0, res: [] }
+const CALLF = { on: false, said: false }
+function labErr(e, c) {
+  let t = ''
+  try { t = typeof e === 'string' ? e : JSON.stringify(e) } catch (x) { t = String(e) }
+  return (String(t).slice(0, 120) + (c != null ? ' code ' + c : '')).trim()
+}
+// ---- the call switch: {"call": true} in the autotest JSON -> the next recordings' vends carry call:true
+function callSwitch(on) {
+  if (on === CALLF.on) return
+  CALLF.on = on; CALLF.said = false
+  console.log('lab: call switch ' + (on ? 'on: the next vends to the phone carry call:true' : 'off'))
+}
+function withCall(o) {
+  if (CALLF.on) {
+    o.call = true
+    if (!CALLF.said) { CALLF.said = true; console.log('lab: vend ' + (o.id || '') + ' carries call:true (logged once)') }
+  }
+  return o
+}
+function labWant(key, kind, from) {
+  if (LAB.running || LAB.ran === key) return
+  if (kind !== 'play' && kind !== 'live') { if (LAB.ran !== key) { LAB.ran = key; console.log('LAB FAIL unknown lab ' + kind.slice(0, 20)) } return }
+  if (!S.shown) return
+  LAB.ran = key
+  labRun(from, kind)
+}
+// one URI on a fresh player: {how, playMs (play() -> onplay), lenMs (onplay -> end), err, dur}
+// startCap: no onplay by then = no start; after onplay the end is waited for expMs + 3 s
+function labPlay(uri, expMs, startCap, onPlay) {
+  return new Promise((done) => {
+    let p = null, tPlay = 0, fin = false, cap = 0
+    const t0 = Date.now()
+    const end = (how, err) => {
+      if (fin) return
+      fin = true; clearTimeout(cap)
+      let dur
+      try { dur = p && p.duration } catch (x) {}
+      try { p.onplay = null; p.onended = null; p.onerror = null } catch (x) {}
+      try { p.stop() } catch (x) {}
+      try { p.release() } catch (x) {}
+      done({ how, err: err || '', playMs: tPlay ? tPlay - t0 : -1, lenMs: tPlay ? Date.now() - tPlay : -1, dur, errMs: Date.now() - t0 })
+    }
+    cap = setTimeout(() => end('no onplay'), startCap || 5000)
+    try {
+      p = media.createAudioPlayer()
+      p.onplay = () => {
+        if (tPlay) return
+        tPlay = Date.now(); clearTimeout(cap); cap = setTimeout(() => end('no onended'), expMs + 3000)
+        if (onPlay) try { onPlay() } catch (x) {}
+      }
+      p.onended = () => end('onended')
+      p.onerror = function (e, c) { end('onerror', labErr(e, c)) }
+      p.src = uri
+      p.play()
+    } catch (e) { end('threw', String(e).slice(0, 100)) }
+  })
+}
+function labLine(tag, uri, exp, r) {
+  const ok = r.how === 'onended'
+  console.log('LAB ' + tag + ' ' + uri + ': ' + r.how + (r.err ? ' ' + r.err : '') + ', onplay ' + (r.playMs >= 0 ? r.playMs + ' ms after play()' : 'none') +
+    (r.lenMs >= 0 ? ', played ' + r.lenMs + ' ms of ' + exp + ' (' + (r.lenMs - exp >= 0 ? '+' : '') + (r.lenMs - exp) + ')' : '') + (r.dur != null ? ', duration ' + r.dur : ''))
+  return ok
+}
+const labStats = (xs) => {
+  if (!xs.length) return 'none'
+  const a = xs.slice().sort((x, y) => x - y)
+  return 'median ' + a[a.length >> 1] + ', min ' + a[0] + ', max ' + a[a.length - 1] + ' ms (n ' + a.length + ')'
+}
+// pieces back to back through the real reply path (vqNew / vqAdd / vqPump on S.player), as audio_part would
+async function labSeqVq(tag, uriOf, msEach, bytesEach) {
+  const q = vqNew('lab-' + tag)
+  const plays = {}, ends = {}, gaps = []
+  q.lab = (ev, k, by) => {
+    if (ev === 'play') { plays[k] = Date.now(); if (ends[k - 1]) { gaps.push(plays[k] - ends[k - 1]); console.log('LAB seq1 ' + tag + ' switch ' + (k - 1) + '->' + k + ': ' + (plays[k] - ends[k - 1]) + ' ms from end to the next onplay') } }
+    else { ends[k] = Date.now(); if (!plays[k]) console.log('LAB seq1 ' + tag + ' piece ' + k + ' ended by ' + by + ' with no onplay') }
+  }
+  q.go = true
+  const t0 = Date.now()
+  for (let k = 0; k < LAB_SEQ_N; k++) vqAdd({ id: q.id, k, uri: uriOf(k), ms: msEach, bytes: bytesEach, last: k === LAB_SEQ_N - 1 })
+  while (!q.finished && S.vq === q && Date.now() - t0 < LAB_SEQ_N * (msEach + 2500)) await wait(100)
+  if (!q.finished) vqStop('lab cap')
+  try { if (S.player) { S.player.stop(); S.player.release() } } catch (e) {}
+  S.player = null
+  const total = Date.now() - t0, played = Object.keys(plays).length
+  console.log('LAB seq1 ' + tag + ': ' + played + ' of ' + LAB_SEQ_N + ' pieces started, ' + total + ' ms for ' + (LAB_SEQ_N * msEach) + ' ms of sound; gaps ' + labStats(gaps))
+  return { played, gaps }
+}
+// two players in turn: the next one has its src set while the other plays, and play() comes at onended
+function labSeqTwo(tag, uriOf, msEach) {
+  return new Promise((done) => {
+    let a, b
+    const gaps = []
+    let k = 0, tEnd = 0, played = 0, fin = false, cap = 0
+    const t0 = Date.now()
+    const finish = (why) => {
+      if (fin) return
+      fin = true; clearTimeout(cap)
+      for (const p of [a, b]) { try { p.onplay = null; p.onended = null; p.onerror = null; p.stop(); p.release() } catch (e) {} }
+      console.log('LAB seq2 ' + tag + ': ' + why + ', ' + played + ' of ' + LAB_SEQ_N + ' started, ' + (Date.now() - t0) + ' ms for ' + (LAB_SEQ_N * msEach) + ' ms of sound; gaps ' + labStats(gaps))
+      done({ played, gaps })
+    }
+    const arm = () => { clearTimeout(cap); cap = setTimeout(() => finish('stuck at piece ' + k), msEach + 4000) }
+    try { a = media.createAudioPlayer(); b = media.createAudioPlayer() } catch (e) { console.log('LAB seq2 ' + tag + ': second player threw ' + e); return done({ played: 0, gaps }) }
+    const P = [a, b]
+    P.forEach((p, i) => {
+      p.onplay = () => {
+        played++
+        if (tEnd) { gaps.push(Date.now() - tEnd); console.log('LAB seq2 ' + tag + ' switch ' + (k - 1) + '->' + k + ' (player ' + i + '): ' + (Date.now() - tEnd) + ' ms from end to the next onplay') }
+        arm()
+      }
+      p.onerror = function (e, c) { finish('player ' + i + ' error at piece ' + k + ': ' + labErr(e, c)) }
+      p.onended = () => {
+        tEnd = Date.now()
+        k++
+        if (k >= LAB_SEQ_N) return finish('done')
+        try { P[k % 2].play() } catch (e) { return finish('play threw ' + e) }
+        arm()
+        if (k + 1 < LAB_SEQ_N) { try { p.src = uriOf(k + 1) } catch (e) {} }   // this one is free now: the one after next
+      }
+    })
+    try { a.src = uriOf(0); b.src = uriOf(1); a.play() } catch (e) { return finish('threw ' + e) }
+    arm()
+  })
+}
+// file.copy / file.mkdir / file.access as promises (emulator 2026-12-17: with success/fail callbacks they threw
+// "cannot read property 'then' of undefined"); the callback form is tried only if the call itself throws
+function labFile(fn, o, capMs) {
+  return new Promise((ok) => {
+    let t = 0
+    const fin = (x) => { clearTimeout(t); ok(x) }
+    t = setTimeout(() => ok('no answer'), capMs || 4000)
+    try {
+      const r = file[fn](o)
+      if (r && typeof r.then === 'function') r.then(() => fin('ok'), (e) => fin('fail ' + labErr(e)))
+      else fin('ok (no promise)')
+    } catch (e) {
+      try { file[fn](Object.assign({ success: () => fin('ok'), fail: (d, c) => fin('fail ' + labErr(d, c)) }, o)) } catch (e2) { fin('threw ' + String(e2).slice(0, 60)) }
+    }
+  })
+}
+const labCopy = (src, dst) => labFile('copy', { srcUri: src, dstUri: dst })
+const labMkdir = (uri) => labFile('mkdir', { uri, recursive: true }, 3000)
+// does the file exist? stat, then access, each only as a promise that resolves (a value that is not a promise
+// counts as unknown: emulator 2026-12-17, access gave 'ok' for files that were gone)
+function labHas(uri) {
+  const p = (fn) => new Promise((ok) => {
+    let t = setTimeout(() => ok(null), 2000)
+    try { const r = file[fn]({ uri }); if (r && typeof r.then === 'function') r.then((x) => { clearTimeout(t); ok(x === false ? false : true) }, () => { clearTimeout(t); ok(false) }); else { clearTimeout(t); ok(null) } } catch (e) { clearTimeout(t); ok(null) }
+  })
+  return p('stat').then((a) => (a !== null ? a : p('access')))
+}
+// this app's package id (the watch build is com.xfaith.woodenfish, the emulator's com.museling.sheep)
+function labPkgs() {
+  let own = ''
+  try { const i = app.getInfo && app.getInfo(); own = (i && (i.packageName || i.package || i.id)) || '' } catch (e) {}
+  return (own ? [own] : []).concat(['com.xfaith.woodenfish', 'com.museling.sheep'].filter((p) => p !== own))
+}
+async function labLive() {
+  const res = []
+  const dir = 'internal://files/lab'
+  const one = async (uri, exp, note, grow) => {
+    const r = await labPlay(uri, exp, 5000, grow)
+    labLine('live' + (note ? ' (' + note + ')' : ''), uri, exp, r)
+    res.push(uri.replace(/^live:\/\//, '') + ' ' + (r.how === 'onended' ? r.lenMs + ' ms' : r.how))
+    return r
+  }
+  const left = async (d, files) => {
+    const gone = [], unk = []
+    for (const f of files) { const h = await labHas(d + '/' + f); if (h === false) gone.push(f); else if (h === null) unk.push(f) }
+    return (gone.length ? 'gone: ' + gone.join(' ') : 'none gone') + (unk.length ? ', unknown: ' + unk.length : '') + ' (of ' + files.length + ')'
+  }
+  console.log('LAB file check: a missing file reads ' + (await labHas(dir + '/no_such_file.wav')) + ', a lab asset reads ' + (await labHas(LAB_DIR + 'seq_0.wav')))
+  for (const u of ['live:///assets/lab/seq_0.wav', 'live://assets/lab/seq_0.wav', 'live:///assets/lab/mseq_0.mp3']) { await one(u, 3000); await wait(400) }
+  const mk = await labMkdir(dir)
+  let copied = 0
+  const bad = []
+  for (let k = 0; k < LAB_SEQ_N; k++) for (const f of ['seq_' + k + '.wav', 'mseq_' + k + '.mp3']) {
+    const r = await labCopy(LAB_DIR + f, dir + '/' + f)
+    if (/^ok/.test(r)) copied++; else bad.push(f + ' ' + r)
+  }
+  console.log('LAB copies: mkdir ' + mk + ', ' + copied + ' copies to ' + dir + (bad.length ? '; failed: ' + bad.slice(0, 3).join(', ') : ''))
+  if (!copied) return res
+  // the same files from internal://files (where the phone's audio_part pieces land), on a fresh player each;
+  // once at once and once after 3 s (emulator: "dm aio task is pending" while copies are still written)
+  for (const pause of [0, 3000]) {
+    await wait(pause || 200)
+    for (const f of ['seq_0.wav', 'seq_5.wav', 'mseq_0.mp3']) { const ms = /mp3$/.test(f) ? 1056 : 1000; labLine('plain internal' + (pause ? ' after 3 s' : ''), dir + '/' + f, ms, await labPlay(dir + '/' + f, ms, 5000)); await wait(300) }
+  }
+  // and through the reply path, as WAV audio_part pieces pushed to internal://files would be played
+  const wi = await labSeqVq('wav-internal', (k) => dir + '/seq_' + k + '.wav', 1000, 16044)
+  res.push('vq from internal WAV: ' + wi.played + ' started, gaps ' + labStats(wi.gaps))
+  await wait(500)
+  for (const u of ['live://' + dir + '/seq_0.wav', 'live://files/lab/seq_0.wav']) { await one(u, 3000); await wait(400) }
+  // live.stream wants a native folder ("path internal://files/lab is not exist"): internal://files is /data/files/<package>
+  // in the emulator's image; the firmware's strings have "/1:/data/files/<package>/...". The form it reads (emulator):
+  // live://<folder>/<name>_<n>.<ext>, then <name>_<n+1>.<ext> ... until one is missing ("rotate failed ... is not exist").
+  // Each try gets its own folder, filled by the system's copy, because a live open was seen to remove its folder.
+  let k = 0
+  const tryLive = async (root, kind, n, start) => {
+    const sub = 'live' + (++k), d = dir.replace(/\/lab$/, '/' + sub)
+    const pre = kind === 'wav' ? 'seq_' : 'mseq_', ext = kind === 'wav' ? '.wav' : '.mp3'     // (gx build leaves .pcm files out)
+    await labMkdir(d)
+    const files = []
+    for (let i = 0; i < n; i++) { files.push(pre + i + ext); await labCopy(LAB_DIR + pre + i + ext, d + '/' + pre + i + ext) }
+    await wait(300)
+    const exp = n * (kind === 'mp3' ? 1056 : 1000)
+    const x = await one('live://' + root + '/' + sub + '/' + pre + start + ext, exp)
+    console.log('LAB live after ' + root + '/' + sub + ': ' + await left(d, files))
+    await wait(400)
+    return x
+  }
+  const roots = []
+  for (const pk of labPkgs()) roots.push('/data/files/' + pk, '/1:/data/files/' + pk)
+  let root = ''
+  for (const r of roots) {
+    const x = await tryLive(r, 'mp3', 3, 0)
+    if (x.playMs >= 0) { root = r; break }
+    await tryLive(r, 'wav', 3, 0)
+  }
+  if (!root) { console.log('LAB live: no root started (tried ' + roots.join(', ') + ')'); return res }
+  console.log('LAB live root ' + root)
+  await tryLive(root, 'wav', 3, 0)
+  await tryLive(root, 'mp3', LAB_SEQ_N, 0)          // all ten MP3 pieces in a row?
+  await tryLive(root, 'mp3', LAB_SEQ_N, 4)          // starting in the middle
+  // growing: only pieces 0-2 there at the start, one more copied every 0.7 s while it plays (does it wait?)
+  const g = dir.replace(/\/lab$/, '/livegrow')
+  await labMkdir(g)
+  for (let i = 0; i < 3; i++) await labCopy(LAB_DIR + 'mseq_' + i + '.mp3', g + '/mseq_' + i + '.mp3')
+  let next = 3, tick = 0
+  await one('live://' + root + '/livegrow/mseq_0.mp3', LAB_SEQ_N * 1056, 'growing: pieces 3-9 copied while it plays', () => {
+    tick = setInterval(() => { if (next >= LAB_SEQ_N) { clearInterval(tick); return } labCopy(LAB_DIR + 'mseq_' + next + '.mp3', g + '/mseq_' + next + '.mp3'); next++ }, 700)
+  })
+  clearInterval(tick)
+  await wait(LAB_SEQ_N * 700)
+  return res
+}
+async function labRun(from, kind) {
+  if (LAB.running) return
+  LAB.running = true; LAB.t0 = Date.now()
+  let fin = false
+  const cap = setTimeout(() => { if (!fin) { fin = true; LAB.running = false; console.log('LAB FAIL timeout after ' + Math.round((Date.now() - LAB.t0) / 1000) + ' s') } }, 300000)
+  console.log('LAB start (' + from + '): ' + LAB_CLIPS.length + ' clips, ' + LAB_SEQ_N + ' pieces x 2 ways x WAV/MP3, live://')
+  try { brightness.setKeepScreenOn(true) } catch (e) {}
+  try {
+    try { if (S.player) { S.player.stop(); S.player.release() } } catch (e) {}
+    S.player = null
+    if (kind === 'live') {      // {"lab": "live"}: only the live:// part
+      const live = await labLive()
+      fin = true; clearTimeout(cap)
+      console.log('LAB DONE (live only) in ' + Math.round((Date.now() - LAB.t0) / 1000) + ' s. live: ' + live.join(' | '))
+      return
+    }
+    const okList = [], badList = []
+    for (const [name, f, ms] of LAB_CLIPS) {
+      const r = await labPlay(LAB_DIR + f, ms, 5000)
+      ;(labLine('clip ' + name, LAB_DIR + f, ms, r) ? okList : badList).push(name)
+      await wait(400)
+      if (fin) return
+    }
+    const w1 = await labSeqVq('wav', (k) => LAB_DIR + 'seq_' + k + '.wav', 1000, 16044)
+    await wait(500)
+    const w2 = await labSeqTwo('wav', (k) => LAB_DIR + 'seq_' + k + '.wav', 1000)
+    await wait(500)
+    const m1 = await labSeqVq('mp3', (k) => LAB_DIR + 'mseq_' + k + '.mp3', 1056, 0)
+    await wait(500)
+    const m2 = await labSeqTwo('mp3', (k) => LAB_DIR + 'mseq_' + k + '.mp3', 1056)
+    await wait(500)
+    if (fin) return
+    const live = await labLive()
+    if (fin) return
+    fin = true; clearTimeout(cap)
+    console.log('LAB DONE in ' + Math.round((Date.now() - LAB.t0) / 1000) + ' s. played: ' + (okList.join(', ') || 'none') + '; not: ' + (badList.join(', ') || 'none') +
+      '; one player WAV ' + labStats(w1.gaps) + ', MP3 ' + labStats(m1.gaps) + '; two players WAV ' + labStats(w2.gaps) + ', MP3 ' + labStats(m2.gaps) + '; live: ' + live.join(' | '))
+  } catch (e) {
+    if (!fin) { fin = true; clearTimeout(cap); console.log('LAB FAIL ' + String((e && e.stack) || e).slice(0, 200)) }
+  } finally {
+    LAB.running = false
+    shipNow()
+  }
 }
 
 // ---------------------------------------------------------------- talking
@@ -1437,6 +1899,51 @@ function call() {
   goHome(() => later(away ? 200 : 900, listen), true)
 }
 
+// ---- 9.1.28: the function button held down to talk (see onKey)
+const KEYLOG = { n: 0 }
+function keyLog(e) {
+  if (KEYLOG.n >= 20) return
+  KEYLOG.n++
+  let code = ''
+  try { code = e.code != null ? ' code ' + e.code : (e.keyCode != null ? ' keyCode ' + e.keyCode : '') } catch (x) {}
+  console.log('input: key ' + String(e && e.type).slice(0, 12) + ' ' + String(e && e.key).slice(0, 16) + code + (e && e.repeat ? ' (repeat)' : ''))
+}
+function fnDown() {
+  const now = Date.now()
+  if (S.fnHeld && now - (S.fnLast || 0) < 700) { S.fnLast = now; return }     // a repeat while it is held
+  S.fnHeld = true; S.fnAt = now; S.fnLast = now
+  if (S.mode === 'listen') { console.log('input: Fn pressed while listening: the question ends'); S.fnHeld = false; stopListening(); return }
+  listenNow()
+}
+function fnUp() {
+  const held = S.fnAt ? Date.now() - S.fnAt : 0
+  const was = S.fnHeld
+  S.fnHeld = false
+  if (!was) return
+  if (held >= 600 && S.mode === 'listen' && S.stopRec) { console.log('input: Fn let go after ' + held + ' ms: the question ends'); stopListening() }
+  else console.log('input: Fn let go after ' + held + ' ms' + (S.mode === 'listen' ? ': the end of speech will end the question' : ''))
+}
+// listening at once, without the wave and the greeting voice (the function button)
+function listenNow() {
+  const now = Date.now()
+  wakeStandby()
+  if (now - S.lastCall < 1500) return
+  if (['called', 'listen', 'think', 'talk'].includes(S.mode)) return
+  S.lastCall = now
+  enter('listen')
+  const vm = S.vm
+  try { brightness.setKeepScreenOn(true) } catch (e) {}
+  vm.mood = ''
+  vm.pose = 'close'
+  vm.eyes = 'open'; vm.mouth = 'smile'; setHead(0, 0)
+  vm.bubble = true; vm.say = 'きいてるよ…（はなしおわると おわり）'
+  console.log('input: Fn: listening at once')
+  hear(REC_MS).then(
+    (clip) => { if (S.mode === 'listen') (clip && clip.none ? noWords() : think(clip)) },
+    (e) => { if (S.mode === 'listen') talk({ text: 'マイクがつかえないみたい… ' + why(e), voice: 'sorry' }) }
+  )
+}
+
 function listen() {
   enter('listen')
   const vm = S.vm
@@ -1447,10 +1954,10 @@ function listen() {
   flap(ms)
   // after Muse has spoken: record the question, then ask the Mac
   later(ms + 250, () => {
-    vm.say = 'きいてるよ…（タップでおわり）'
+    vm.say = wantPhone() ? 'きいてるよ…（はなしおわると おわり）' : 'きいてるよ…（タップでおわり）'
     vm.eyes = 'open'; vm.mouth = 'smile'
     hear(REC_MS).then(
-      (clip) => { if (S.mode === 'listen') think(clip) },
+      (clip) => { if (S.mode === 'listen') (clip && clip.none ? noWords() : think(clip)) },
       (e) => { if (S.mode === 'listen') talk({ text: 'マイクがつかえないみたい… ' + why(e), voice: 'sorry' }) }
     )
   })
@@ -1502,7 +2009,7 @@ function hear(ms) {
       // 2026-12-17: the app died 0.3-1 s after the second or third recording stopped. The phone route
       // no longer reads the whole recording here (157 KB, then a 157 KB WAV copy); phoneBrain reads it
       // only if the streamed parts did not get through.
-      if (route === 'phone') { memNow('after recording ' + S.turnNo); ok({ lazyPcm: uri }); return }
+      if (route === 'phone') { memNow('after recording ' + S.turnNo); ok({ lazyPcm: uri, none: !!(S.stream && S.stream.vad && S.stream.vad.none) }); return }
       // PCM becomes the WAV here, so the raw copy is garbage before Muse builds the request
       try { const d = await file.read({ uri }); S.recBytes = d ? d.byteLength : 0; console.log('step: read whole recording ' + S.recBytes + ' bytes'); ok(pcm ? wavOf(d) : d) } catch (e) { fail(e) }
     }
@@ -1527,21 +2034,43 @@ function hear(ms) {
   })
 }
 
+// 9.1.46: nothing was said: nothing goes to Muse; the words only (no other voice than Muse's own)
+function noWords() {
+  const st = S.stream; S.stream = null
+  if (st && st.drop) st.drop()
+  console.log('listen: nothing said; not asked')
+  talk({ text: 'きこえなかったよ。もういちど よんでね', voice: '' })
+}
+
 function stopListening() {
   if (S.mode === 'listen' && S.stopRec) { S.stopRec(); return true }
   return false
 }
 
-function think(clip) {
+function think(clip, askFn, silent) {
   enter('think')
   const vm = S.vm
   vm.pose = 'close'
   vm.eyes = 'up'; vm.mouth = 'smile'; setHead(0, 0)
   let k = 0
   vm.say = 'うーん'
-  voice('think')
-  every(380, () => { k = (k + 1) % 4; vm.say = S.wakeText ? S.wakeText : 'うーん' + '.'.repeat(k) })
-  const ask = S.brain || museBrain
+  // 9.1.46: a stress round has no thinking voice (the test reply is quiet, but the
+  // thinking phrase would come at the usual loudness)
+  if (!silent) voice('think')
+  // 9.1.26: while the phone holds the question because Muse is asleep
+  // (S.wakeText), the sheep dozes off sitting (Z's) under the hint; when Muse wakes it is back to thinking
+  let dozing = false
+  every(380, () => {
+    k = (k + 1) % 4
+    if (S.wakeText) {
+      if (!dozing) { dozing = true; vm.pose = 'sit'; vm.eyes = 'closed'; vm.mouth = 'smile'; vm.mood = 'すやすや'; startZ(); console.log('think: Muse asleep, the question is held: dozing') }
+      vm.say = S.wakeText
+    } else {
+      if (dozing) { dozing = false; stopZ(); vm.pose = 'close'; vm.eyes = 'up'; vm.mood = ''; console.log('think: the held question goes on: thinking again') }
+      vm.say = 'うーん' + '.'.repeat(k)
+    }
+  })
+  const ask = askFn || S.brain || museBrain
   const late = () => !S.shown || S.mode !== 'think'
   Promise.resolve(ask(clip)).then(
     (answer) => { if (late()) { console.log('think: answer came after the app was hidden or left; dropped'); return } ; talk(answer) },
@@ -1824,6 +2353,8 @@ function talk(answer) {
   const pages = []
   const PAGE = 44
   for (let i = 0; i < answer.length; i += PAGE) pages.push(answer.slice(i, i + PAGE))
+  // 2026-12-17 lab: a call reply's words can come after its voice has begun (onPhone 'answer_text')
+  S.talkSet = (text) => { pages.length = 0; for (let i = 0; i < text.length; i += PAGE) pages.push(text.slice(i, i + PAGE)); p = 0; showPage() }
   let p = 0, speaking = true
   const showPage = () => {
     vm.say = pages[p]
@@ -1977,7 +2508,9 @@ export default {
     if (PHONE) later(4000, phoneShown, S.base)
     later(2000, netProbe, S.base)
     later(3000, memProbe, S.base)
-    diag('v9.1.25')
+    diag('v9.1.46')
+    // 2026-12-17 playback lab by storage (one run): storage 'muse.lab' = 'play'
+    try { const lk = storage.get(LAB_KEY); if (lk) { try { storage.delete(LAB_KEY) } catch (e) {} ; later(3000, () => labWant('storage:' + lk + ':' + Date.now(), String(lk), 'storage'), S.base) } } catch (e) {}
     if (AUTOTEST) {
       if (AT.on) { try { brightness.setKeepScreenOn(true) } catch (e) {} }
       later(1500, autotestPoll, S.base)
@@ -2068,12 +2601,18 @@ export default {
     later(1300, () => { vm.pose = 'idle'; if (vm.eyes === 'happy') vm.eyes = 'open' }, S.base)
   },
 
+  // 9.1.28: the function button as a talk button (like the official charm: hold it while
+  // talking). Pressed: listening starts at once (no greeting, so no word is lost); let go after a hold of 0.6 s
+  // or more: the question ends there; a short press: the end of speech ends it. Pressed while listening: ends it.
+  // Which keys and whether keyup comes at all is not known on the watch yet: the first 20 key events are logged.
   onKey(e) {
+    keyLog(e)
+    if (e.type === 'keyup') { S.keyUpSeen = true; if (e.key === 'Fn') fnUp(); return }
     if (e.type !== 'keydown') return
     if (wakeStandby()) goIdle(1500)
     if (e.key === 'Fn') {
       e.stopPropagation()
-      call()
+      fnDown()
     }
   },
 
