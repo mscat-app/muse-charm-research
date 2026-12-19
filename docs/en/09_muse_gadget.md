@@ -2,6 +2,9 @@
 
 [日本語](../09_muse_gadget.md) | **English**
 
+> Added 2026-12-19: the real watch talked to the real Muse through the iPhone route ([14_phone_route](14_phone_route.md)), using the same steps as an internet gadget (Noise encryption over a WebSocket), on 2026-12-15.
+> Work on the Mac route in this document stopped there.
+
 Meta's Muse has an official SDK for connecting outside devices as "gadgets" (`facebookincubator/muse-gadget-sdk`, Apache-2.0).
 
 ## Two kinds of gadget

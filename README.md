@@ -16,24 +16,26 @@ DT NO.1「DT Ultra 4 Pro」（Actions ATS3085S / Zephyr + Glyphix）を研究用
 | ✅ | 自作アプリを USB で時計に入れる（既存アプリの置き換え） | [02_install](docs/02_install.md) |
 | ✅ | 写真からキャラクターの部品を作り、遠近感のある散歩・居眠り・作業などで暮らさせる | [04_character_and_aod](docs/04_character_and_aod.md) |
 | ✅ | キャラクターの声（固定セリフ）を鳴らす | [03_glyphix_notes](docs/03_glyphix_notes.md) |
-| 🔬 | 話しかけると、Mac が聞き取って返事を作り、キャラクターの声で答える（エミュレーターで通し確認済み） | [06_voice_pipeline](docs/06_voice_pipeline.md) |
-| 🔬 | 本物の Muse（Meta）に「Muse ガジェット」としてつなぐ | [09_muse_gadget](docs/09_muse_gadget.md) |
-| 🔬 | 常駐させる（閉じられても 1 分ごとに戻ってくる。エミュレーターで確認済み） | [10_resident](docs/10_resident.md) |
-| 🔬 | 文字盤形式の解読と自作（28 個の内蔵文字盤を完全に再現。動く Muse の文字盤と常時表示版を生成） | [08_watchface_format](docs/08_watchface_format.md) |
+| ⏸ | 話しかけると、Mac が聞き取って返事を作り、キャラクターの声で答える（エミュレーターで通し確認済み。実機では通していない。道 A に置き換えた） | [06_voice_pipeline](docs/06_voice_pipeline.md) |
+| ✅ | 本物の Muse（Meta）に「Muse ガジェット」としてつなぐ（iPhone の道 [14](docs/14_phone_route.md) で、実機の時計から会話できた。文書にある Mac の道は研究中止） | [09_muse_gadget](docs/09_muse_gadget.md) |
+| ⏸ | 常駐させる（閉じられても 1 分ごとに戻ってくる。エミュレーターだけで確認。前面に固定する機能は実機のファームに無い） | [10_resident](docs/10_resident.md) |
+| ⏸ | 文字盤形式の解読と自作（28 個の内蔵文字盤を完全に再現。動く Muse の文字盤と常時表示版を生成。時計での表示は未確認） | [08_watchface_format](docs/08_watchface_format.md) |
 | ❌ | 時計の AI ボタン（Siri）から Muse を呼ぶ | [07_siri_ai_button](docs/07_siri_ai_button.md) |
-| 🔬 | 頭だけ本物の Muse にする道（Mac なし・クラウド中継など）と先人の挑戦 | [11_brain_routes](docs/11_brain_routes.md) |
-| 🧪 | 中継を時計の中に入れる（OS に小さな追加、パソコン上とエミュレーターで検証済み・実機未書き込み） | [12_inwatch_relay](docs/12_inwatch_relay.md) |
+| ⏸ | 頭だけ本物の Muse にする道（Mac なし・クラウド中継など）と先人の挑戦（Mac なしの道は道 A で実現。時計そのものを Bluetooth ガジェットにする道は、純正 OS ではできない） | [11_brain_routes](docs/11_brain_routes.md) |
+| ⏸ | 中継を時計の中に入れる（OS に小さな追加、パソコン上とエミュレーターで検証済み・実機未書き込み。道 A に置き換えた） | [12_inwatch_relay](docs/12_inwatch_relay.md) |
 | ✅ | 修理モードから記憶装置（eMMC）を読み書きし、全体バックアップを取る（壊れても戻せる安全網。公開ローダーが読めない原因を特定して直した） | [13_recovery](docs/13_recovery.md) |
 | ✅ | **Mac なしで本物の Muse と会話する（道 A）**：時計のアプリに同梱した小さなスクリプトを iPhone の WearPro の中で動かし、Muse と直接つなぐ（2026-12-15 に実機で会話できた） | [14_phone_route](docs/14_phone_route.md) |
 | ✅ | 声の待ち時間を短くする：録りながら送る（録音停止から 1.7 秒で受け渡し）、返事の声をかけらで鳴らす、息つぎの所で切る（122 か所で確認） | [15_voice_streaming](docs/15_voice_streaming.md) |
-| 🔬 | Muse 本体（VM）が眠る問題：公式と同じ合図（keepalive）と、眠っている間の質問の預かりは実機で動いた。/vm/wake はまだサーバーが受け付けない（401） | [16_muse_sleep](docs/16_muse_sleep.md) |
-| 🔬 | 時計で分かったこと：音量の API、充電中は画面の「常に」が 15 秒になる理由、JS のメモリ 768 KB、自動試験の台 | [17_watch_findings](docs/17_watch_findings.md) |
+| ⏸ | Muse 本体（VM）が眠る問題：公式と同じ合図（keepalive）と、眠っている間の質問の預かりは実機で動いた。/vm/wake はまだサーバーが受け付けない（401） | [16_muse_sleep](docs/16_muse_sleep.md) |
+| ⏸ | 時計で分かったこと：音量の API、充電中は画面の「常に」が 15 秒になる理由（解析だけ）、JS のメモリ 768 KB、自動試験の台 | [17_watch_findings](docs/17_watch_findings.md) |
 | ✅ | 話し終わりを時計が自分で見分ける（最後の言葉から 1.2〜1.9 秒で録音が止まる）。声が入らなかった質問は Muse に送らない | [18_end_of_speech](docs/18_end_of_speech.md) |
 | ✅ | 声を 1 つにそろえる：決まった言葉も返事も、Muse が自分で作った「時計のロボ声」で話す（Muse のボイスメッセージを使う） | [19_one_voice](docs/19_one_voice.md) |
 | ✅ | 毎日使える所まで固めた：2〜3 回目の録音で落ちる問題が起きなくなった、返事の声をかけらで送る方式は 20 回中 20 回成功、音量 0 なら文字だけで早く答える、返事の速さの内訳 | [20_speed_and_stability](docs/20_speed_and_stability.md) |
 | ❌ | 通話の形（ライブ音声通話）で Muse と話す：手順は作ったが、サーバーが 404 で断った | [21_realtime_call](docs/21_realtime_call.md) |
 
-✅ 実機で確認済み／🔬 研究中／❌ 調べた結果できなかった／🧪 パソコン上とエミュレーターだけで検証
+✅ 実機で確認済み／❌ 調べた結果できなかった／⏸ 研究中止（実機で確かめ終わる前に止めた。どこまで確かめたかは各行に）
+
+この研究（純正 OS に小さな変更を足す道）は 2026-12-19 で止めました。
 
 ## いまの状態（2026-12-19）
 - 時計 → iPhone（WearPro の中のスクリプト）→ Muse の道で、Mac なしで毎日話しかけて使える状態になりました（時計の Muse アプリ 9.1.46）。

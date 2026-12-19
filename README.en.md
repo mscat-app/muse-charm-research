@@ -20,7 +20,7 @@ If you work on another ATS3085S watch, start with the recovery work: **[docs/en/
 - The crash on the 2nd or 3rd recording has not happened since 9.1.41 ([20](docs/en/20_speed_and_stability.md)).
 - The big problem left is that Muse's VM falls asleep ([16](docs/en/16_muse_sleep.md)). A question asked while it sleeps is held and answered when it wakes;
   waking it from the gadget side (/vm/wake) is not yet accepted by the server.
-- Work on this route (small changes to the stock OS, connecting inside WearPro on the iPhone) is paused here.
+- Work on this route (small changes to the stock OS, connecting inside WearPro on the iPhone) has stopped here.
 
 ## Useful even without this watch
 | If you are… | What you can use |
@@ -36,23 +36,25 @@ If you work on another ATS3085S watch, start with the recovery work: **[docs/en/
 | ✅ | Install your own app over USB (by replacing an existing app) | [02_install](docs/en/02_install.md) |
 | ✅ | Build character parts from photos and have the character live on the watch (walking with perspective, napping, working…) | [04_character_and_aod](docs/en/04_character_and_aod.md) |
 | ✅ | Play the character's voice (fixed lines) | [03_glyphix_notes](docs/en/03_glyphix_notes.md) |
-| 🔬 | Talk to it: the Mac transcribes, writes a reply and answers in the character's voice (end to end in the emulator) | [06_voice_pipeline](docs/en/06_voice_pipeline.md) |
-| 🔬 | Connect to the real Muse (Meta) as a "Muse gadget" | [09_muse_gadget](docs/en/09_muse_gadget.md) |
-| 🔬 | Stay resident (comes back every minute after being closed; confirmed in the emulator) | [10_resident](docs/en/10_resident.md) |
-| 🔬 | Watch-face format decoded (all 28 built-in faces fully reproduced; generates an animated Muse face and an always-on version) | [08_watchface_format](docs/en/08_watchface_format.md) |
+| ⏸ | Talk to it: the Mac transcribes, writes a reply and answers in the character's voice (end to end in the emulator; not run on the real watch; replaced by route A) | [06_voice_pipeline](docs/en/06_voice_pipeline.md) |
+| ✅ | Connect to the real Muse (Meta) as a "Muse gadget" (the real watch talked to it through the iPhone route in [14](docs/en/14_phone_route.md); the Mac route in this doc was stopped) | [09_muse_gadget](docs/en/09_muse_gadget.md) |
+| ⏸ | Stay resident (comes back every minute after being closed; seen in the emulator only; the real watch's firmware has no keep-in-front feature) | [10_resident](docs/en/10_resident.md) |
+| ⏸ | Watch-face format decoded (all 28 built-in faces fully reproduced; generates an animated Muse face and an always-on version; not yet shown on the watch) | [08_watchface_format](docs/en/08_watchface_format.md) |
 | ❌ | Call Muse from the watch's AI (Siri) button | [07_siri_ai_button](docs/en/07_siri_ai_button.md) |
-| 🔬 | Routes to make only the "brain" the real Muse (no Mac, cloud relay…) and earlier attempts by others | [11_brain_routes](docs/en/11_brain_routes.md) |
-| 🧪 | Move the relay into the watch (a small OS addition; verified on a PC and in the emulator, not yet written to a watch) | [12_inwatch_relay](docs/en/12_inwatch_relay.md) |
+| ⏸ | Routes to make only the "brain" the real Muse (no Mac, cloud relay…) and earlier attempts by others (the no-Mac route came true as route A; making the watch itself a Bluetooth gadget is not possible on the stock OS) | [11_brain_routes](docs/en/11_brain_routes.md) |
+| ⏸ | Move the relay into the watch (a small OS addition; verified on a PC and in the emulator, not written to a watch; replaced by route A) | [12_inwatch_relay](docs/en/12_inwatch_relay.md) |
 | ✅ | **Talk to the real Muse with no Mac (route A)**: a small script bundled with the watch app runs inside WearPro on the iPhone and connects to Muse directly (first conversation on the real watch on 2026-12-15) | [14_phone_route](docs/en/14_phone_route.md) |
 | ✅ | Shorter voice waits: send while recording (handover 1.7 s after recording stops), play the reply in pieces, cut in pauses (seen at 122 cuts) | [15_voice_streaming](docs/en/15_voice_streaming.md) |
-| 🔬 | When Muse's VM falls asleep: the official keepalive and holding the question while it sleeps work on the real watch; /vm/wake is not yet accepted by the server (401) | [16_muse_sleep](docs/en/16_muse_sleep.md) |
-| 🔬 | Findings on the watch: the volume API, why "Always" turns into 15 s while charging, the 768 KB JS heap, an auto-test bench | [17_watch_findings](docs/en/17_watch_findings.md) |
+| ⏸ | When Muse's VM falls asleep: the official keepalive and holding the question while it sleeps work on the real watch; /vm/wake is not yet accepted by the server (401) | [16_muse_sleep](docs/en/16_muse_sleep.md) |
+| ⏸ | Findings on the watch: the volume API, why "Always" turns into 15 s while charging (analysis only), the 768 KB JS heap, an auto-test bench | [17_watch_findings](docs/en/17_watch_findings.md) |
 | ✅ | The watch finds the end of speech by itself (the recording stops 1.2-1.9 s after the last word); a question with no words is not sent to Muse | [18_end_of_speech](docs/en/18_end_of_speech.md) |
 | ✅ | One voice: the fixed phrases and the replies both speak in a "watch robot voice" that Muse made itself (with Muse's voice messages) | [19_one_voice](docs/en/19_one_voice.md) |
 | ✅ | Solid enough for daily use: the crash on the 2nd/3rd recording is gone, the reply voice in pieces played 20 of 20 times, sound 0 gives a faster text-only answer, where the reply time goes | [20_speed_and_stability](docs/en/20_speed_and_stability.md) |
 | ❌ | Talk with Muse as a call (live voice call): built, but the server answered 404 | [21_realtime_call](docs/en/21_realtime_call.md) |
 
-✅ confirmed on the real watch / 🔬 in progress / ❌ investigated, not possible / 🧪 verified off-device only
+✅ confirmed on the real watch / ❌ investigated, not possible / ⏸ stopped (stopped before it was confirmed on the real watch; each row says how far it got)
+
+This research (small changes to the stock OS) was stopped on 2026-12-19.
 
 ## Layout
 ```

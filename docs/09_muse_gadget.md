@@ -2,6 +2,9 @@
 
 **日本語** | [English](en/09_muse_gadget.md)
 
+> 2026-12-19 追記：本物の Muse には、iPhone の道（[14_phone_route](14_phone_route.md)）で、インターネット型ガジェットと同じ手順（Noise の暗号＋WebSocket）でつながり、実機の時計から会話できた（2026-12-15）。
+> この文書の Mac の道は、そこで研究を止めた。
+
 Meta の Muse には、外部の機器を「ガジェット」としてつなぐ公式 SDK がある（`facebookincubator/muse-gadget-sdk`、Apache-2.0）。
 
 ## ガジェットは 2 種類
